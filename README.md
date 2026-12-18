@@ -1,0 +1,62 @@
+# VMware vSphere plugin
+
+A local Codex plugin for vCenter VM lifecycle and hardware, standard and distributed networking, OVA files, and Content Library appliances. The first release targets vCenter 9.1. It uses shared vSphere APIs for intended 9.0 compatibility. Live results are specific to the tested build; 8.x compatibility is unverified.
+
+## Install
+
+Install Node.js, uv and VMware govc. The tested govc version is 0.56.2. Put govc on PATH or point VSPHERE_GOVC at its executable. On Windows the plugin also discovers the verified binary in the current user's LocalAppData/vsphere-plugin/tools/0.56.2 directory. uv provisions the Python runtime and locked dependencies on first launch. [govc releases](https://github.com/vmware/govmomi/releases)
+
+From this repository, register the local marketplace and install the plugin:
+
+```powershell
+codex plugin marketplace add .
+codex plugin add vmware-vsphere@vsphere-local
+```
+
+Select VMware vSphere in a new Codex task and ask for the connection status and datacenter inventory. The plugin exposes individual typed tools. Use the tool list for current schemas.
+
+## Connect
+
+For a local profile, run this command from the repository. It prompts for the URL, username and password. The URL and username go into the current user's profile. The password goes into Windows Credential Manager, macOS Keychain, or the Linux desktop's Secret Service. Linux requires an unlocked collection and a session D-Bus. Re-run the command to update credentials.
+
+```shell
+uv run --locked --project plugins/vmware-vsphere/server python plugins/vmware-vsphere/server/local_profile.py
+```
+
+Supply GOVC_URL (an HTTPS URL without embedded credentials), GOVC_USERNAME and GOVC_PASSWORD through the process environment or a secret manager. VCENTER_URL, VCENTER_USER and VCENTER_PASSWORD are accepted aliases. GOVC_DATACENTER can select the default datacenter. Credentials never belong in chat or tool arguments.
+
+To use 1Password directly instead, install its CLI and save the Environment ID under onePasswordEnvironment in the user profile at ~/.config/vmware-vsphere/profile.json. The launcher runs the server under `op run --environment`. Set VSPHERE_CONFIG_DIR to choose a different profile directory. An example 1Password profile is:
+
+```json
+{
+  "onePasswordEnvironment": "your-environment-id",
+  "datacenter": "your-datacenter"
+}
+```
+
+For a trusted private CA, set GOVC_TLS_CA_CERTS or the profile's caFile to an absolute PEM file path. For an unknown CA, use certificate_inspect to see the endpoint, issuer, expiry and SHA-256 fingerprint. Use certificate_review to approve that exact certificate through a human prompt. A decline preserves existing settings. The plugin stores approved public certificates per hostname and port under the user's profile; rotation requires a new review. If the client cannot display the approval form, run server/review_certificate.py interactively under the configured environment. Standard hostname and expiry checks apply.
+
+## Operations
+
+| Area | Tools and behavior |
+| --- | --- |
+| Inventory | Read connection status and find datacenters, folders, hosts, pools, datastores, VMs, networks and distributed switches. |
+| VMs | Create, inspect, rename, clone and delete. Power on or off, request guest shutdown or restart, manage snapshots, change CPU and memory, and add, grow or detach disks. |
+| Networking | Add, move, connect, disconnect and remove VM adapters. Create, change and remove standard switches, distributed switches and port groups. Configure VLANs, host membership and uplinks. An explicit uplink list replaces the host's complete backing. |
+| OVA | Inspect a descriptor, import with placement and network mappings, or export a powered-off VM to a new OVA. Supply an absolute local or share path accessible to the MCP process. Export staging needs space for the OVF package and its OVA. |
+| Content Library | List libraries and items, upload an OVA, capture a VM as an OVF item, and deploy a library item with datastore, pool, folder and network mappings. |
+| Transfers | Poll job_status using the returned ID. job_cancel stops the local worker. Check vCenter tasks and target objects before retrying interrupted work. Job handles last for the current server session. |
+
+Use a vCenter account with permission for the requested operation and placement. Guest operations require responsive VMware Tools. For physical uplink changes, identify the intended NIC and review existing backing first.
+
+## Verification
+
+GitHub Actions runs the simulator and a native credential-store round trip on Windows, macOS and Linux. CI uses disposable credentials and an isolated simulator, and requires no lab secrets. Live verification on vCenter 9.1.1.0 build 25712839 covered inventory, VM creation and power, hardware changes, snapshots, full clones, standard and distributed switching, OVA file export and reimport, and both upload and VM capture followed by Content Library deployment.
+
+The simulator test starts its own TLS-enabled vcsim, exercises approval and rejection over MCP, and checks VM, network, OVA import and library workflows. Its fixture has no guest OS. It reports unsupported simulated server methods explicitly.
+
+```powershell
+uv run --locked --project plugins/vmware-vsphere/server python tests/simulator.py --govc C:/tools/govc.exe --vcsim C:/tools/vcsim.exe
+```
+
+The opt-in live test creates uniquely named VMs, a folder, isolated switches, port groups and a library. It deletes test resources in reverse dependency order. Select the test host with GOVC_HOST and use `tests/lab.py --help` for explicit placement arguments. Only run this test against an authorized disposable placement.

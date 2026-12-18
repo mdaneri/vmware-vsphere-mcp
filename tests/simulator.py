@@ -1,0 +1,180 @@
+"""Run disposable end-to-end tests over MCP. Requires govc and vcsim."""
+import argparse
+import asyncio
+import datetime
+import ipaddress
+import json
+import os
+import socket
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from mcp import ClientSession, StdioServerParameters
+from mcp.types import ElicitResult
+from mcp.client.stdio import stdio_client
+
+ROOT = Path(__file__).resolve().parents[1] / "plugins/vmware-vsphere"
+
+
+def certificate(directory):
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "localhost")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject)
+            .public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(minutes=1)).not_valid_after(now + datetime.timedelta(hours=1))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), False)
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), True).sign(key, hashes.SHA256()))
+    (directory / "cert.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    (directory / "key.pem").write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                         serialization.NoEncryption()))
+
+
+async def exercise(directory, env, server):
+    decision = "decline"
+    async def approve_simulator(context, params):
+        assert "127.0.0.1" in params.message and "SHA-256" in params.message
+        if decision == "decline":
+            return ElicitResult(action="decline")
+        return ElicitResult(action="accept", content={"approve": True})
+
+    params = StdioServerParameters(command=sys.executable, args=[str(server)], env=env)
+    async with stdio_client(params) as (reader, writer), ClientSession(reader, writer, elicitation_callback=approve_simulator) as client:
+        await client.initialize()
+        print("Discovered", len((await client.list_tools()).tools), "tools", flush=True)
+
+        async def call(tool, **args):
+            result = await client.call_tool(tool, args)
+            value = result.content[0].text
+            if result.isError:
+                raise RuntimeError(f"{tool}: {value}")
+            if tool != "job_status":
+                print(tool, "OK", flush=True)
+            return value
+
+        async def transfer(tool, **args):
+            record = json.loads(await call(tool, **args))
+            async with asyncio.timeout(90):
+                while True:
+                    status = json.loads(await call("job_status", job_id=record["job_id"]))
+                    if status["state"] != "running":
+                        assert status["state"] == "completed", status
+                        return status["result"]
+                    await asyncio.sleep(.1)
+
+        async def simulator_optional(tool, method, **args):
+            try:
+                return await call(tool, **args)
+            except RuntimeError as exc:
+                if f"does not implement: {method}" not in str(exc):
+                    raise
+                print("Simulator lacks", method, flush=True)
+
+        assert (await client.call_tool("connection_status", {})).isError
+        assert not json.loads(await call("certificate_review"))["trusted"]
+        assert (await client.call_tool("connection_status", {})).isError
+        decision = "approve"
+        assert json.loads(await call("certificate_review"))["trusted"]
+        assert "VirtualCenter" in await call("connection_status")
+        assert "/DC0" in await call("inventory", kind="datacenter")
+        place = dict(datastore="LocalDS_0", pool="/DC0/host/DC0_C0/Resources", folder="/DC0/vm")
+        vm = "McpSmoke"
+        await call("vm_create", vm_name=vm, network="VM Network", **place)
+        await call("vm_reconfigure", vm=vm, cpu=3, memory_mb=3072)
+        info = json.loads(await call("vm_info", vm=vm))["virtualMachines"][0]
+        assert info["config"]["hardware"]["numCPU"] == 3
+        await call("vm_power", vm=vm, action="on")
+        await call("vm_power", vm=vm, action="off")
+        await call("snapshot_change", vm=vm, action="create", snapshot="s1")
+        assert "s1" in await call("snapshots", vm=vm)
+        await call("snapshot_change", vm=vm, action="revert", snapshot="s1")
+        await call("snapshot_change", vm=vm, action="remove", snapshot="s1")
+        await call("vm_clone", vm=vm, clone_name="McpClone", **place)
+        await call("vm_delete", vm="McpClone")
+        await call("adapter_add", vm=vm, network="VM Network")
+        devices = await call("vm_devices", vm=vm)
+        nics = [line.split()[0] for line in devices.splitlines() if line.startswith("ethernet-")]
+        assert len(nics) == 2
+        await call("adapter_change", vm=vm, device=nics[-1], action="remove")
+        await call("disk_add", vm=vm, disk_path=vm+"/data", size_gb=1)
+        disks = [line.split()[0] for line in (await call("vm_devices", vm=vm)).splitlines() if line.startswith("disk-")]
+        await call("disk_expand", vm=vm, device=disks[-1], size_gb=2)
+        await call("disk_detach", vm=vm, device=disks[-1])
+        host = "/DC0/host/DC0_C0/DC0_C0_H0"
+        await call("host_networks", host=host)
+        await call("standard_switch_create", host=host, switch="mcpStd")
+        await call("standard_portgroup", host=host, switch="mcpStd", group="mcpPG", vlan=42, action="create")
+        await simulator_optional("standard_portgroup", "UpdatePortGroup", host=host, group="mcpPG", vlan=43, action="edit")
+        await call("standard_portgroup", host=host, group="mcpPG", action="remove")
+        await call("standard_switch_remove", host=host, switch="mcpStd")
+        await call("distributed_switch_create", switch="mcpDVS")
+        await call("distributed_switch_edit", switch="mcpDVS", mtu=1600)
+        await call("distributed_portgroup_create", switch="mcpDVS", group="mcpDPG", vlan=42)
+        await call("distributed_portgroup_edit", group="mcpDPG", vlan=43)
+        ova = str(directory / "smoke.ova")
+        try:
+            await transfer("ova_export", vm=vm, destination=ova)
+        except AssertionError as exc:
+            if "does not implement: ExportVm" not in str(exc):
+                raise
+            print("Simulator lacks ExportVm; packing local OVF fixture for import tests.")
+            staging = directory / "fixture"
+            staging.mkdir()
+            shutil.copyfile(Path(__file__).with_name("fixture.ovf"), staging / "fixture.ovf")
+            subprocess.run([sys.executable, str(ROOT / "server/pack_ova.py"), str(staging)], check=True)
+            (staging / "transfer.ova").rename(ova)
+        spec = json.loads(await call("ova_inspect", source=ova))
+        networks = {item["Name"]: "VM Network" for item in spec["NetworkMapping"]}
+        await transfer("ova_import", source=ova, vm_name="McpImport", networks=networks, **place)
+        await call("vm_info", vm="McpImport")
+        setup_env = {**env, "GOVC_TLS_CA_CERTS":str(directory / "cert.pem")}
+        subprocess.run([env["VSPHERE_GOVC"], "library.create", "-ds=LocalDS_0", "McpLibrary"], env=setup_env, check=True)
+        await transfer("library_upload", library="McpLibrary", item="upload", source=ova)
+        assert "upload" in await call("library_list", path="/McpLibrary")
+        await transfer("library_deploy", item_path="/McpLibrary/upload", vm_name="McpLibraryVM", networks=networks, **place)
+        await call("vm_info", vm="McpLibraryVM")
+        await transfer("library_capture", library="McpLibrary", vm=vm, item="capture")
+        assert "capture" in await call("library_list", path="/McpLibrary")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--govc", required=True)
+    parser.add_argument("--vcsim", required=True)
+    parser.add_argument("--server", type=Path, default=ROOT / "server/main.py")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        certificate(directory)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        address = f"127.0.0.1:{port}"
+        env = {k:v for k,v in os.environ.items() if not k.startswith("GOVC_")}
+        env.update(GOVC_URL="https://" + address + "/sdk", GOVC_USERNAME="user", GOVC_PASSWORD="pass",
+                   VSPHERE_CONFIG_DIR=str(directory/"profile"), GOVC_PERSIST_SESSION="false",
+                   VSPHERE_GOVC=args.govc, GOVC_DATACENTER="DC0")
+        with subprocess.Popen([args.vcsim, "-l", address, "-tlscert", str(directory/"cert.pem"),
+                               "-tlskey", str(directory/"key.pem")], cwd=directory,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as sim:
+            try:
+                for _ in range(100):
+                    try:
+                        with socket.create_connection(("127.0.0.1", port), timeout=.2):
+                            break
+                    except OSError:
+                        time.sleep(.1)
+                asyncio.run(exercise(directory, env, args.server))
+            finally:
+                sim.terminate()
+
+
+if __name__ == "__main__":
+    main()

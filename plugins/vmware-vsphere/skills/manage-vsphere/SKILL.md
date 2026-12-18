@@ -1,0 +1,12 @@
+---
+name: manage-vsphere
+description: Manage vCenter virtual machines, adapters, standard and distributed switches, OVA files and Content Library appliances through the vmware-vsphere tools.
+---
+
+Start with connection_status and inventory. Select exact objects in the operator's datacenter. For a VM, inspect vm_info and vm_devices before changing hardware. Guest shutdown and restart require a responsive VMware Tools guest. Use snapshot_change for explicit snapshots and vm_clone for independent copies.
+
+Standard switches and their port groups belong to a host. A distributed switch belongs to the datacenter and must have a participating host before a VM on that host can use its port group. For host membership or uplink changes, identify the exact host, switch, existing backing and intended physical NICs. An uplink list replaces the entire backing. Keep the management path reachable. Use managed object IDs where a tool requests an ID.
+
+Inspect an OVA, map every descriptor network, and supply folder, datastore and resource pool. OVA paths are absolute paths on the MCP host, including accessible shares. Use a powered-off VM for export. Use library_upload for an appliance file, library_capture for an existing VM, and library_deploy to deploy a library item. Poll job_status until terminal and verify the resulting VM, library item or file. After cancellation or a failed transfer, inspect the target for incomplete operations before retrying.
+
+Use profile or process environment credentials. Keep credentials out of tool arguments. On an unknown certificate, present its identity and fingerprint and call certificate_review for an operator decision. A changed certificate requires fresh approval. Report which operations were verified on a real vCenter and its build.

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "vmware-vsphere",
+  "version": "0.1.1",
+  "description": "Operate vCenter VMs, standard and distributed networks, OVA transfers and Content Library items.",
+  "author": {
+    "name": "VMware vSphere plugin contributors"
+  },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "VMware vSphere",
+        "shortDescription": "Manage vCenter infrastructure",
+        "category": "Developer Tools",
+        "logo": "./assets/icon.svg",
+        "composerIcon": "./assets/icon.svg",
+        "defaultPrompt": "Show my vCenter inventory and connection status."
+      }
+    }
+  }
+}

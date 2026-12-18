@@ -1,0 +1,20 @@
+{
+  "name": "vsphere-local",
+  "interface": {
+    "displayName": "vSphere local plugins"
+  },
+  "plugins": [
+    {
+      "name": "vmware-vsphere",
+      "source": {
+        "source": "local",
+        "path": "./plugins/vmware-vsphere"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

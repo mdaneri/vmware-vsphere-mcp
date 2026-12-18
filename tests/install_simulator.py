@@ -3,9 +3,9 @@ import hashlib
 import io
 import platform
 import shutil
+import subprocess
 import sys
 import tarfile
-import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -27,8 +27,8 @@ def install(directory):
         windows = os_name == "Windows"
         filename = f"{tool}_{os_name}_{arch}" + (".zip" if windows else ".tar.gz")
         url = f"https://github.com/vmware/govmomi/releases/download/v{VERSION}/{filename}"
-        with urllib.request.urlopen(url, timeout=120) as response:
-            data = response.read()
+        data = subprocess.check_output(["curl", "--fail", "--silent", "--show-error", "--location",
+                                        "--retry", "3", "--retry-all-errors", "--max-time", "120", url])
         if hashlib.sha256(data).hexdigest() != expected:
             raise ValueError("Invalid SHA-256 for " + filename)
         target = directory / (tool + (".exe" if windows else ""))

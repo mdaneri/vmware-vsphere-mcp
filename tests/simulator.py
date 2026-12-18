@@ -45,7 +45,12 @@ async def exercise(directory, env, server):
             return ElicitResult(action="decline")
         return ElicitResult(action="accept", content={"approve": True})
 
-    params = StdioServerParameters(command=sys.executable, args=[str(server)], env=env)
+    if server:
+        params = StdioServerParameters(command=sys.executable, args=[str(server)], env=env)
+    else:
+        entry = json.loads((ROOT / "mcp.json").read_text())["mcpServers"]["vmware-vsphere"]
+        args = [arg.replace("${PLUGIN_ROOT}", str(ROOT)) for arg in entry["args"]]
+        params = StdioServerParameters(command=entry["command"], args=args, env=env)
     async with stdio_client(params) as (reader, writer), ClientSession(reader, writer, elicitation_callback=approve_simulator) as client:
         await client.initialize()
         print("Discovered", len((await client.list_tools()).tools), "tools", flush=True)
@@ -82,7 +87,8 @@ async def exercise(directory, env, server):
         assert (await client.call_tool("connection_status", {})).isError
         decision = "approve"
         assert json.loads(await call("certificate_review"))["trusted"]
-        assert "VirtualCenter" in await call("connection_status")
+        about = json.loads(await call("connection_status"))["about"]
+        assert about["apiType"] == "VirtualCenter" and about["apiVersion"] == "9.0.0.0", about
         assert "/DC0" in await call("inventory", kind="datacenter")
         place = dict(datastore="LocalDS_0", pool="/DC0/host/DC0_C0/Resources", folder="/DC0/vm")
         vm = "McpSmoke"
@@ -148,7 +154,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--govc", required=True)
     parser.add_argument("--vcsim", required=True)
-    parser.add_argument("--server", type=Path, default=ROOT / "server/main.py")
+    parser.add_argument("--server", type=Path, help="Override the normal plugin manifest entry point.")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
@@ -161,7 +167,7 @@ def main():
         env.update(GOVC_URL="https://" + address + "/sdk", GOVC_USERNAME="user", GOVC_PASSWORD="pass",
                    VSPHERE_CONFIG_DIR=str(directory/"profile"), GOVC_PERSIST_SESSION="false",
                    VSPHERE_GOVC=args.govc, GOVC_DATACENTER="DC0")
-        with subprocess.Popen([args.vcsim, "-l", address, "-tlscert", str(directory/"cert.pem"),
+        with subprocess.Popen([args.vcsim, "-l", address, "-api-version", "9.0.0.0", "-tlscert", str(directory/"cert.pem"),
                                "-tlskey", str(directory/"key.pem")], cwd=directory,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as sim:
             try:

@@ -6,10 +6,10 @@ A local Codex plugin for vCenter VM lifecycle and hardware, standard and distrib
 
 Install Node.js, uv and VMware govc. The tested govc version is 0.56.2. Put govc on PATH or point VSPHERE_GOVC at its executable. On Windows the plugin also discovers the verified binary in the current user's LocalAppData/vsphere-plugin/tools/0.56.2 directory. uv provisions the Python runtime and locked dependencies on first launch. [govc releases](https://github.com/vmware/govmomi/releases)
 
-From this repository, register the local marketplace and install the plugin:
+Register the public marketplace and install the plugin. For a local development checkout, use `.` as the marketplace source.
 
 ```powershell
-codex plugin marketplace add .
+codex plugin marketplace add mdaneri/vmware-vsphere-mcp
 codex plugin add vmware-vsphere@vsphere-local
 ```
 
@@ -59,4 +59,4 @@ The simulator test starts its own TLS-enabled vcsim, exercises approval and reje
 uv run --locked --project plugins/vmware-vsphere/server python tests/simulator.py --govc C:/tools/govc.exe --vcsim C:/tools/vcsim.exe
 ```
 
-The opt-in live test creates uniquely named VMs, a folder, isolated switches, port groups and a library. It deletes test resources in reverse dependency order. Select the test host with GOVC_HOST and use `tests/lab.py --help` for explicit placement arguments. Only run this test against an authorized disposable placement.
+The opt-in live test creates uniquely named VMs, a folder, isolated switches, port groups and a library. It deletes test resources in reverse dependency order. Select the test host with GOVC_HOST and use `tests/lab.py --help` for placement arguments. Provide `--guest-ova` with an Ubuntu cloud appliance to verify VMware Tools power controls, snapshot recovery and guest traffic on both switch types. Provide `--transfer-directory` to exercise a network share. Run this test against an authorized disposable placement.

@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins/vmware-vsp
 import main as api
 import networks
 import transfers
+from guest_checks import run_guest_checks
 from backend import run
 
 
@@ -87,7 +88,9 @@ async def check(args):
         clone = tag + "-clone"
         await checked("Full clone", api.vm_clone(vm_path, clone, **place))
         cleanup.push_async_callback(api.vm_delete, folder + "/" + clone)
-        with tempfile.TemporaryDirectory() as temp:
+        if args.guest_ova:
+            await run_guest_checks(args.guest_ova, tag, place, pg, dist_pg, job)
+        with tempfile.TemporaryDirectory(dir=args.transfer_directory) as temp:
             ova = str(Path(temp) / "test.ova")
             await checked("OVA export", job(await transfers.ova_export(vm_path, ova)))
             spec = json.loads(await transfers.ova_inspect(ova))
@@ -112,4 +115,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("host", "host-id", "folder", "pool", "datastore"):
         parser.add_argument("--"+arg, required=True)
+    parser.add_argument("--guest-ova", help="Optional Ubuntu cloud OVA with VMware Tools and cloud-init.")
+    parser.add_argument("--transfer-directory", help="Existing local directory or network share for the export round trip.")
     asyncio.run(check(parser.parse_args()))

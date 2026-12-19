@@ -1,32 +1,14 @@
 import asyncio
-import os
-import ssl
-from contextlib import contextmanager
 from typing import Annotated, Literal
 
-from pyVim.connect import Disconnect, SmartConnect
 from pyVim.task import WaitForTask
 from pyVmomi import vim
 from pydantic import Field
 
-from backend import endpoint, flags, mcp, name, run, safe
-from trust import ca_file
+from backend import flags, mcp, name, run, safe, session
 
 Vlan = Annotated[int, Field(ge=0, le=4094)]
 Mtu = Annotated[int, Field(ge=1280, le=9000)]
-
-
-@contextmanager
-def session():
-    url = endpoint()
-    ctx = ssl.create_default_context(cafile=ca_file(url))
-    ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
-    si = SmartConnect(host=url.hostname, port=url.port or 443, user=os.environ["GOVC_USERNAME"],
-                      pwd=os.environ["GOVC_PASSWORD"], sslContext=ctx)
-    try:
-        yield si
-    finally:
-        Disconnect(si)
 
 
 @mcp.tool()

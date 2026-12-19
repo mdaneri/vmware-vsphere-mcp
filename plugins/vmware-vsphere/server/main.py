@@ -4,6 +4,7 @@ from pydantic import Field
 
 from backend import flags, mcp, name, run, safe
 import certificate
+import datastores
 import networks
 import transfers
 

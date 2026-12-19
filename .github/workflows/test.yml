@@ -18,6 +18,8 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - name: Install locked server dependencies
         run: uv sync --locked --project plugins/vmware-vsphere/server --python 3.13
+      - name: Verify Guest Operations with SDK and loopback HTTPS fixtures
+        run: uv run --locked --project plugins/vmware-vsphere/server python tests/guest_operations.py
       - name: Install govc and vcsim
         run: python tests/install_simulator.py .ci-tools
       - name: Exercise MCP tools against disposable vCenter simulator

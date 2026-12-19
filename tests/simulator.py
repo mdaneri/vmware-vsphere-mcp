@@ -238,6 +238,9 @@ async def exercise(directory, env, server):
         info = json.loads(await call("vm_info", vm=vm))["virtualMachines"][0]
         assert info["config"]["hardware"]["numCPU"] == 3
         assert info["config"]["guestId"] == guest_id
+        vm_id = info["self"]["value"]
+        guest = json.loads(await call("guest_status", vm_id=vm_id))
+        assert guest["power_state"] == "poweredOff" and not guest["ready"], guest
         console_args = {"vm": f"/DC0/vm/{vm}"}
         powered_off = await client.call_tool("vm_console_screenshot", console_args)
         assert powered_off.isError and "must be powered on" in powered_off.content[0].text, powered_off
@@ -251,6 +254,9 @@ async def exercise(directory, env, server):
             print("Simulator lacks /screen console images. MCP fixtures cover PNG and permission responses.", flush=True)
         else:
             assert screenshot.content[0].type == "image" and screenshot.content[0].mimeType == "image/png"
+        guest = json.loads(await call("guest_status", vm_id=vm_id))
+        assert guest["power_state"] == "poweredOn" and not guest["ready"] and "VMware Tools" in guest["error"], guest
+        assert (await client.call_tool("guest_process_stop", {"vm_id": vm_id, "credential_ref": "fixture", "pid": 0})).isError
         await call("vm_power", vm=vm, action="off")
         await call("snapshot_change", vm=vm, action="create", snapshot="s1")
         assert "s1" in await call("snapshots", vm=vm)

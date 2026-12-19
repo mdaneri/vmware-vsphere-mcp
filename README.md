@@ -70,16 +70,42 @@ Each match includes the datastore name, datastore-relative path and entry type. 
 
 To create a VM with an installer, pass `iso_datastore` and `iso_path` to `vm_create` along with the usual placement arguments. For example, use `/DC0/datastore/LocalDS_1` and `Install Media/Linux.iso` while keeping `datastore` set to the disk datastore. For host-local media, set `host` to the inventory path of a host in the selected resource pool with access to both datastores and the selected network. ISO-backed creation requires `Datastore.Browse` on the ISO datastore. The VM stays powered off with its virtual CD/DVD set to connect at power-on. The result includes the VM ID and the configured `[datastore] path` backing.
 
+## VMware Tools Guest Operations
+
+Select the VM's exact managed object ID, such as `vm-123`, from `inventory` with `kind="vm"`. The VM must be powered on with compatible VMware Tools or open-vm-tools running and Guest Operations enabled. `guest_status` reports VMware Tools readiness and can also validate a registered guest credential reference. Guest authentication uses a guest OS account with permission to access the selected files or processes.
+
+In an interactive terminal, register an alias under the same OS user that runs the plugin. Supply the configured vCenter URL and the exact VM ID. The command prompts privately for the guest username and password and saves both in Windows Credential Manager, macOS Keychain, or Linux Secret Service. Linux requires an unlocked collection and a session D-Bus. Re-run the command to update the credential for that alias.
+
+```shell
+uv run --locked --project plugins/vmware-vsphere/server python plugins/vmware-vsphere/server/guest_credentials.py https://vc.example.com/sdk vm-123 maintenance
+```
+
+Pass only the alias as `credential_ref`. The reference is scoped to the configured vCenter hostname, port, and VM ID. The plugin uses its existing vCenter connection and the following privileges on the selected VM. The vCenter account also needs inventory visibility for the VM and, for direct ESXi transfers, access to read the runtime host's certificate.
+
+| Tool | vCenter privilege | Use |
+| --- | --- | --- |
+| `guest_status` | `VirtualMachine.GuestOperations.Query` when checking credentials | Check readiness and optionally validate the reference. |
+| `guest_file_list` | `VirtualMachine.GuestOperations.Query` | List an absolute guest path and use `next_offset` to continue a directory listing. |
+| `guest_file_download` | `VirtualMachine.GuestOperations.Query` | Copy one guest file to an absolute path on the MCP host. |
+| `guest_file_upload` | `VirtualMachine.GuestOperations.Modify` | Copy one local file to an absolute guest path. |
+| `guest_process_list` | `VirtualMachine.GuestOperations.Query` | List processes or query an explicit PID for its exit status. |
+| `guest_process_start`, `guest_process_stop` | `VirtualMachine.GuestOperations.Execute` | Start an absolute program path with an argument array and receive a PID, or terminate the selected PID. |
+
+Use guest OS path syntax for guest paths and MCP host syntax for local paths. File transfers support individual files, and vSphere restricts guest transfer paths that point to directories or symbolic links. Overwrite defaults to off in both directions. Downloads stage in the destination directory and require hard-link support there when overwrite is off. The MCP host needs HTTPS access to the transfer endpoint returned by vSphere, typically the VM's current ESXi host. A power change or migration can interrupt a transfer. [vSphere Guest File Manager](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.vm.guest.FileManager.html)
+
+Program arguments are encoded for POSIX shells or Windows executables using standard C runtime argument parsing. On POSIX guests some characters in executable paths are rejected because VMware Tools expands them in its shell. Program support depends on the guest OS and VMware Tools. Use `guest_process_list` with the returned PID to read the exit code. VMware Tools retains that result for up to five minutes after completion, and a VMware Tools restart clears it. [vSphere Guest Process Manager](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.vm.guest.ProcessManager.html)
+
 ## Verification
 
 GitHub Actions runs the simulator and a native credential-store round trip on Windows, macOS and Linux. CI uses disposable credentials and an isolated simulator, and requires no lab secrets. Live verification on vCenter 9.1.1.0 build 25712839 covered inventory, VM creation and power, hardware changes, snapshots, full clones, standard and distributed switching, OVA file export and reimport, and both upload and VM capture followed by Content Library deployment.
 
-The simulator test starts its own TLS-enabled vcsim, exercises approval and rejection over MCP, and checks VM, network, OVA import and library workflows. Its fixture has no guest OS. It reports unsupported simulated server methods explicitly.
+The simulator test starts its own TLS-enabled vcsim, exercises approval and rejection over MCP, and checks VM, network, OVA import and library workflows. It verifies Guest Operations readiness for VMs without VMware Tools. SDK and loopback HTTPS fixtures cover guest authentication, file transfers and process operations because the simulator fixture has no guest OS.
 
 Console screenshot tests verify powered-off and missing VM errors against vcsim. MCP fixtures cover successful image transport and permission failures because vcsim does not serve console images.
 
 ```powershell
 uv run --locked --project plugins/vmware-vsphere/server python tests/simulator.py --govc C:/tools/govc.exe --vcsim C:/tools/vcsim.exe
+uv run --locked --project plugins/vmware-vsphere/server python tests/guest_operations.py
 ```
 
 The opt-in live test creates uniquely named VMs, a folder, isolated switches, port groups and a library. It deletes test resources in reverse dependency order. Select the test host with GOVC_HOST and use `tests/lab.py --help` for placement arguments. Provide `--guest-ova` with an Ubuntu cloud appliance to verify VMware Tools power controls, snapshot recovery and guest traffic on both switch types. Provide `--transfer-directory` to exercise a network share. Run this test against an authorized disposable placement.

@@ -1,11 +1,14 @@
-"""Typed tools invoke a fixed govc command with individual arguments."""
+"""Shared vCenter connection and govc execution helpers."""
 import asyncio
 import os
 import shutil
+import ssl
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from mcp.server.fastmcp import FastMCP
+from pyVim.connect import Disconnect, SmartConnect
 from trust import ca_file
 from local_profile import local_credentials
 
@@ -35,6 +38,19 @@ def endpoint():
     if url.scheme != "https" or not url.hostname or url.username or url.password:
         raise ValueError("Set GOVC_URL to an HTTPS vCenter URL without credentials.")
     return url
+
+
+@contextmanager
+def session():
+    url = endpoint()
+    ctx = ssl.create_default_context(cafile=ca_file(url))
+    ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    si = SmartConnect(host=url.hostname, port=url.port or 443, user=os.environ["GOVC_USERNAME"],
+                      pwd=os.environ["GOVC_PASSWORD"], sslContext=ctx)
+    try:
+        yield si
+    finally:
+        Disconnect(si)
 
 
 def safe(value):

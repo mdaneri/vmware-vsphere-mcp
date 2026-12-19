@@ -37,6 +37,55 @@ def certificate(directory):
                                                          serialization.NoEncryption()))
 
 
+async def exercise_datastores(directory, env, call):
+    setup_env = {**env, "GOVC_TLS_CA_CERTS": str(directory / "cert.pem")}
+    primary = "/DC0/datastore/LocalDS_0"
+    secondary = "/DC0/datastore/LocalDS_1"
+
+    def seed(command, datastore, *args):
+        subprocess.run([env["VSPHERE_GOVC"], command, f"-ds={datastore}", *args], env=setup_env, check=True)
+
+    fixture = directory / "media-fixture"
+    fixture.write_bytes(b"media fixture")
+    seed("datastore.mkdir", primary, "-p", "Install Media/folder.iso")
+    seed("datastore.mkdir", secondary, "Install Media")
+    seed("datastore.upload", primary, str(fixture), "Install Media/folder.iso/Linux.ISO")
+    seed("datastore.upload", primary, str(fixture), "Install Media/notes.iso.txt")
+
+    inventory = await call("inventory", kind="datastore")
+    ids = {path: object_id for object_id, path in (line.split(maxsplit=1) for line in inventory.splitlines())}
+
+    async def browse(datastores, **kwargs):
+        return json.loads(await call("datastore_list", datastores=datastores, **kwargs))["datastores"]
+
+    root, = await browse([primary])
+    assert root["status"] == "ok", root
+    assert {"datastore": "LocalDS_0", "path": "Install Media", "type": "directory"} in root["entries"], root
+
+    shallow, = await browse([ids[primary]], folder="Install Media/")
+    assert {entry["path"]: entry["type"] for entry in shallow["entries"]} == {
+        "Install Media/folder.iso": "directory", "Install Media/notes.iso.txt": "file",
+    }, shallow
+    shallow_filtered, = await browse([primary], folder="Install Media", extension=".iso")
+    assert shallow_filtered["status"] == "ok" and shallow_filtered["entries"] == [], shallow_filtered
+
+    missing, matched, empty = await browse(
+        ["/DC0/datastore/Missing", primary, secondary], folder="Install Media", recursive=True, extension=".iso",
+    )
+    assert missing["status"] == "error" and missing["error"], missing
+    assert matched["status"] == "ok" and matched["entries"] == [{
+        "datastore": "LocalDS_0", "path": "Install Media/folder.iso/Linux.ISO", "type": "file",
+        "size_bytes": len(b"media fixture"),
+    }], matched
+    assert empty["status"] == "ok" and empty["entries"] == [], empty
+
+    root_recursive, = await browse([primary], recursive=True, extension="ISO")
+    assert root_recursive["entries"] == matched["entries"], root_recursive
+    missing_folder, = await browse([secondary], folder="Missing Folder", recursive=True)
+    assert missing_folder["datastore"] == "LocalDS_1", missing_folder
+    assert missing_folder["status"] == "error" and "FileNotFound" in missing_folder["error"], missing_folder
+
+
 async def exercise(directory, env, server):
     decision = "decline"
     async def approve_simulator(context, params):
@@ -53,7 +102,10 @@ async def exercise(directory, env, server):
         params = StdioServerParameters(command=entry["command"], args=args, env=env)
     async with stdio_client(params) as (reader, writer), ClientSession(reader, writer, elicitation_callback=approve_simulator) as client:
         await client.initialize()
-        print("Discovered", len((await client.list_tools()).tools), "tools", flush=True)
+        listed = (await client.list_tools()).tools
+        print("Discovered", len(listed), "tools", flush=True)
+        datastore_tool = next(tool for tool in listed if tool.name == "datastore_list")
+        assert datastore_tool.annotations.readOnlyHint is True
 
         async def call(tool, **args):
             result = await client.call_tool(tool, args)
@@ -83,6 +135,7 @@ async def exercise(directory, env, server):
                 print("Simulator lacks", method, flush=True)
 
         assert (await client.call_tool("connection_status", {})).isError
+        assert (await client.call_tool("datastore_list", {"datastores": ["/DC0/datastore/LocalDS_0"]})).isError
         assert not json.loads(await call("certificate_review"))["trusted"]
         assert (await client.call_tool("connection_status", {})).isError
         decision = "approve"
@@ -90,6 +143,10 @@ async def exercise(directory, env, server):
         about = json.loads(await call("connection_status"))["about"]
         assert about["apiType"] == "VirtualCenter" and about["apiVersion"] == "9.0.0.0", about
         assert "/DC0" in await call("inventory", kind="datacenter")
+        assert (await client.call_tool("datastore_list", {
+            "datastores": ["/DC0/datastore/LocalDS_0"], "folder": "../outside",
+        })).isError
+        await exercise_datastores(directory, env, call)
         place = dict(datastore="LocalDS_0", pool="/DC0/host/DC0_C0/Resources", folder="/DC0/vm")
         vm = "McpSmoke"
         await call("vm_create", vm_name=vm, network="VM Network", **place)
@@ -166,8 +223,8 @@ def main():
         env = {k:v for k,v in os.environ.items() if not k.startswith("GOVC_")}
         env.update(GOVC_URL="https://" + address + "/sdk", GOVC_USERNAME="user", GOVC_PASSWORD="pass",
                    VSPHERE_CONFIG_DIR=str(directory/"profile"), GOVC_PERSIST_SESSION="false",
-                   VSPHERE_GOVC=args.govc, GOVC_DATACENTER="DC0")
-        with subprocess.Popen([args.vcsim, "-l", address, "-api-version", "9.0.0.0", "-tlscert", str(directory/"cert.pem"),
+                   VSPHERE_GOVC=args.govc, GOVC_DATACENTER="DC0", GOVC_DATASTORE="LocalDS_0")
+        with subprocess.Popen([args.vcsim, "-l", address, "-api-version", "9.0.0.0", "-ds", "2", "-tlscert", str(directory/"cert.pem"),
                                "-tlskey", str(directory/"key.pem")], cwd=directory,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as sim:
             try:

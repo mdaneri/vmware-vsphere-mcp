@@ -41,6 +41,7 @@ For a trusted private CA, set GOVC_TLS_CA_CERTS or the profile's caFile to an ab
 | Area | Tools and behavior |
 | --- | --- |
 | Inventory | Read connection status and find datacenters, folders, hosts, pools, datastores, VMs, networks and distributed switches. |
+| Datastore files | Use `datastore_list` to browse file and directory metadata in selected datastores. |
 | VMs | Create, inspect, rename, clone and delete. Power on or off, request guest shutdown or restart, manage snapshots, change CPU and memory, and add, grow or detach disks. |
 | Networking | Add, move, connect, disconnect and remove VM adapters. Create, change and remove standard switches, distributed switches and port groups. Configure VLANs, host membership and uplinks. An explicit uplink list replaces the host's complete backing. |
 | OVA | Inspect a descriptor, import with placement and network mappings, or export a powered-off VM to a new OVA. Supply an absolute local or share path accessible to the MCP process. Export staging needs space for the OVF package and its OVA. |
@@ -48,6 +49,19 @@ For a trusted private CA, set GOVC_TLS_CA_CERTS or the profile's caFile to an ab
 | Transfers | Poll job_status using the returned ID. job_cancel stops the local worker. Check vCenter tasks and target objects before retrying interrupted work. Job handles last for the current server session. |
 
 Use a vCenter account with permission for the requested operation and placement. Guest operations require responsive VMware Tools. For physical uplink changes, identify the intended NIC and review existing backing first.
+
+Call `inventory` with `kind="datastore"` to get exact inventory paths or IDs for `datastore_list`. This example searches two datastores under `Install Media` for ISO files. Omit `folder` to start at the root and `extension` to include both files and directories. Recursion is off by default.
+
+```json
+{
+  "datastores": ["/DC0/datastore/LocalDS_0", "/DC0/datastore/LocalDS_1"],
+  "folder": "Install Media",
+  "recursive": true,
+  "extension": ".iso"
+}
+```
+
+Each match includes the datastore name, datastore-relative path and entry type. An `ok` datastore result with `entries: []` means zero matches. A datastore that could not be searched has `status: "error"` and an error message. Browsing uses the configured vCenter account and requires its `Datastore.Browse` privilege on the selected datastore. [vSphere Datastore Browser API](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.host.DatastoreBrowser.html)
 
 ## Verification
 

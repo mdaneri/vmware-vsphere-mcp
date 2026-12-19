@@ -9,6 +9,8 @@ Before creating a VM for a particular OS, use vm_guest_ids with the intended hos
 
 Use vm_console_screenshot with the exact absolute VM path from inventory to inspect the visible console of a powered-on VM. The returned PNG can show the installer, boot menu or firmware state.
 
+For boot order, call vm_boot_order with the exact VM inventory path or ID and use its device selectors. On a powered-off VM, call vm_boot_order_change with an explicit order to set it or use reset to restore the firmware default. For ISO boot, confirm the CD/DVD drive has the intended ISO attached and will connect at power on. Use vm_power for separate power operations.
+
 Use datastore_list with exact inventory paths or Datastore IDs from inventory to browse selected datastores. Omit folder to browse the root. For ISO searches, set recursive to true and extension to .iso. Check each datastore's status before reporting zero matches.
 
 To attach an installer during vm_create, pass iso_datastore and the datastore-relative iso_path together. Keep datastore set to the disk datastore. For host-local media, select a host in the requested pool with access to both datastores and the network. Verify the returned VM ID and CD/DVD backing. The VM remains powered off and the drive connects at power-on.

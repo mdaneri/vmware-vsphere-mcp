@@ -142,6 +142,57 @@ async def exercise_iso_creation(directory, env, call, client, place):
     await call("vm_delete", vm=shared["vm"])
 
 
+async def exercise_boot_order(directory, env, client, call, vm):
+    async def read(selector=vm):
+        return json.loads(await call("vm_boot_order", vm=selector))
+
+    async def reject(tool, message, **args):
+        result = await client.call_tool(tool, args)
+        assert result.isError and message in result.content[0].text, result
+
+    async def change(action, **args):
+        return json.loads(await call("vm_boot_order_change", vm=vm, action=action, **args))
+
+    initial = await read()
+    assert initial["uses_default"] and initial["boot_order"] == [], initial
+    assert initial["power_state"] == "poweredOff", initial
+    assert await read(f"VirtualMachine:{initial['vm_id']}") == initial
+    await reject("vm_boot_order", "absolute inventory path", vm="/DC0/vm/missing")
+    await reject("vm_boot_order", "single exact inventory selector", vm="/DC0/vm/*")
+    await reject("vm_boot_order_change", "nonempty order", vm=vm, action="set", order=[])
+    await reject("vm_boot_order_change", "Omit order", vm=vm, action="reset", order=[])
+    await reject("vm_boot_order_change", "unavailable or unsupported", vm=vm, action="set", order=["disk:999999"])
+
+    setup_env = {**env, "GOVC_TLS_CA_CERTS": str(directory / "cert.pem"), "GOVC_VIM_VERSION": "-"}
+    govc = env["VSPHERE_GOVC"]
+    if not any(device["selector"] == "cdrom" for device in initial["available_devices"]):
+        await reject("vm_boot_order_change", "unavailable or unsupported", vm=vm, action="set", order=["cdrom"])
+        subprocess.run([govc, "device.cdrom.add", f"-vm={vm}"], env=setup_env, check=True)
+    subprocess.run([govc, "device.boot", f"-vm={vm}", "-delay=1250"], env=setup_env, check=True)
+
+    devices = [device["selector"] for device in (await read())["available_devices"]]
+    disk, = (selector for selector in devices if selector.startswith("disk:"))
+    nic, = (selector for selector in devices if selector.startswith("ethernet:"))
+    await reject("vm_boot_order_change", "only once", vm=vm, action="set", order=[disk, disk])
+    order = ["cdrom", disk, nic]
+    configured = await change("set", order=order)
+    assert configured["boot_order"] == order and not configured["uses_default"], configured
+    assert await read(initial["vm_id"]) == configured
+
+    await call("vm_power", vm=vm, action="on")
+    await reject("vm_boot_order_change", "poweredOn", vm=vm, action="set", order=[disk])
+    await reject("vm_boot_order_change", "poweredOn", vm=vm, action="reset")
+    still_running = await read()
+    assert still_running["power_state"] == "poweredOn" and still_running["boot_order"] == order, still_running
+    await call("vm_power", vm=vm, action="off")
+
+    reset = await change("reset")
+    assert reset["boot_order"] == [] and reset["uses_default"], reset
+    assert reset["power_state"] == "poweredOff" and await read() == reset, reset
+    options = json.loads(await call("vm_info", vm=vm))["virtualMachines"][0]["config"]["bootOptions"]
+    assert options["bootDelay"] == 1250, options
+
+
 async def exercise(directory, env, server):
     guest_id = await exercise_guest_os_fixture()
     decision = "decline"
@@ -167,6 +218,8 @@ async def exercise(directory, env, server):
         assert guest_os_tool.annotations.readOnlyHint is True
         console_tool = next(tool for tool in listed if tool.name == "vm_console_screenshot")
         assert console_tool.annotations.readOnlyHint is True
+        boot_order_tool = next(tool for tool in listed if tool.name == "vm_boot_order")
+        assert boot_order_tool.annotations.readOnlyHint is True
 
         async def call(tool, **args):
             result = await client.call_tool(tool, args)
@@ -259,6 +312,7 @@ async def exercise(directory, env, server):
         assert guest["power_state"] == "poweredOn" and not guest["ready"] and "VMware Tools" in guest["error"], guest
         assert (await client.call_tool("guest_process_stop", {"vm_id": vm_id, "credential_ref": "fixture", "pid": 0})).isError
         await call("vm_power", vm=vm, action="off")
+        await exercise_boot_order(directory, env, client, call, f"/DC0/vm/{vm}")
         await call("snapshot_change", vm=vm, action="create", snapshot="s1")
         assert "s1" in await call("snapshots", vm=vm)
         await call("snapshot_change", vm=vm, action="revert", snapshot="s1")

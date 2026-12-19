@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from backend import flags, mcp, name, run, safe
+import boot_order
 import certificate
 import datastores
 import guest_ops

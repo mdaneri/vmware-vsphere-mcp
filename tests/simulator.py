@@ -20,6 +20,8 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.types import ElicitResult
 from mcp.client.stdio import stdio_client
 
+from guest_os_checks import exercise_guest_os_fixture
+
 ROOT = Path(__file__).resolve().parents[1] / "plugins/vmware-vsphere"
 
 
@@ -87,6 +89,7 @@ async def exercise_datastores(directory, env, call):
 
 
 async def exercise(directory, env, server):
+    guest_id = await exercise_guest_os_fixture()
     decision = "decline"
     async def approve_simulator(context, params):
         assert "127.0.0.1" in params.message and "SHA-256" in params.message
@@ -106,6 +109,8 @@ async def exercise(directory, env, server):
         print("Discovered", len(listed), "tools", flush=True)
         datastore_tool = next(tool for tool in listed if tool.name == "datastore_list")
         assert datastore_tool.annotations.readOnlyHint is True
+        guest_os_tool = next(tool for tool in listed if tool.name == "vm_guest_ids")
+        assert guest_os_tool.annotations.readOnlyHint is True
 
         async def call(tool, **args):
             result = await client.call_tool(tool, args)
@@ -138,21 +143,43 @@ async def exercise(directory, env, server):
         assert (await client.call_tool("datastore_list", {"datastores": ["/DC0/datastore/LocalDS_0"]})).isError
         assert not json.loads(await call("certificate_review"))["trusted"]
         assert (await client.call_tool("connection_status", {})).isError
+        cluster_path = "/DC0/host/DC0_C0"
+        assert (await client.call_tool("vm_guest_ids", {"cluster": cluster_path})).isError
         decision = "approve"
         assert json.loads(await call("certificate_review"))["trusted"]
         about = json.loads(await call("connection_status"))["about"]
         assert about["apiType"] == "VirtualCenter" and about["apiVersion"] == "9.0.0.0", about
         assert "/DC0" in await call("inventory", kind="datacenter")
+        clusters = await call("inventory", kind="cluster")
+        cluster_id = next(line.split()[0] for line in clusters.splitlines() if line.endswith(" " + cluster_path))
+        hosts = await call("inventory", kind="host", root=cluster_path)
+        host_id, host_path = hosts.splitlines()[0].split(maxsplit=1)
+        for kind, selector, object_id, object_name in (
+            ("cluster", cluster_id, cluster_id, "DC0_C0"),
+            ("host", host_path, host_id, host_path.rsplit("/", 1)[-1]),
+        ):
+            try:
+                result = json.loads(await call("vm_guest_ids", **{kind: selector}))
+            except RuntimeError as exc:
+                # vcsim serializes an empty SharesInfo.Level in its default config option.
+                if "type object 'vim.SharesInfo.Level' has no attribute ''" not in str(exc):
+                    raise
+                print(f"Simulator {kind} config options could not be decoded; covered by SDK fixture", flush=True)
+            else:
+                assert result["placement"] == {"kind": kind, "id": object_id, "name": object_name}, result
+        for invalid in ({}, {"host": host_path, "cluster": cluster_path}, {"host": cluster_path}):
+            assert (await client.call_tool("vm_guest_ids", invalid)).isError, invalid
         assert (await client.call_tool("datastore_list", {
             "datastores": ["/DC0/datastore/LocalDS_0"], "folder": "../outside",
         })).isError
         await exercise_datastores(directory, env, call)
         place = dict(datastore="LocalDS_0", pool="/DC0/host/DC0_C0/Resources", folder="/DC0/vm")
         vm = "McpSmoke"
-        await call("vm_create", vm_name=vm, network="VM Network", **place)
+        await call("vm_create", vm_name=vm, network="VM Network", guest_id=guest_id, **place)
         await call("vm_reconfigure", vm=vm, cpu=3, memory_mb=3072)
         info = json.loads(await call("vm_info", vm=vm))["virtualMachines"][0]
         assert info["config"]["hardware"]["numCPU"] == 3
+        assert info["config"]["guestId"] == guest_id
         await call("vm_power", vm=vm, action="on")
         await call("vm_power", vm=vm, action="off")
         await call("snapshot_change", vm=vm, action="create", snapshot="s1")

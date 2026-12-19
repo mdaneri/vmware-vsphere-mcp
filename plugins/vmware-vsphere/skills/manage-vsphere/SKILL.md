@@ -11,6 +11,8 @@ Use vm_console_screenshot with the exact absolute VM path from inventory to insp
 
 Use datastore_list with exact inventory paths or Datastore IDs from inventory to browse selected datastores. Omit folder to browse the root. For ISO searches, set recursive to true and extension to .iso. Check each datastore's status before reporting zero matches.
 
+To attach an installer during vm_create, pass iso_datastore and the datastore-relative iso_path together. Keep datastore set to the disk datastore. For host-local media, select a host in the requested pool with access to both datastores and the network. Verify the returned VM ID and CD/DVD backing. The VM remains powered off and the drive connects at power-on.
+
 Standard switches and their port groups belong to a host. A distributed switch belongs to the datacenter and must have a participating host before a VM on that host can use its port group. For host membership or uplink changes, identify the exact host, switch, existing backing and intended physical NICs. An uplink list replaces the entire backing. Keep the management path reachable. Use managed object IDs where a tool requests an ID.
 
 Inspect an OVA, map every descriptor network, and supply folder, datastore and resource pool. OVA paths are absolute paths on the MCP host, including accessible shares. Use a powered-off VM for export. Use library_upload for an appliance file, library_capture for an existing VM, and library_deploy to deploy a library item. Poll job_status until terminal and verify the resulting VM, library item or file. After cancellation or a failed transfer, inspect the target for incomplete operations before retrying.

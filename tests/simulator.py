@@ -89,6 +89,58 @@ async def exercise_datastores(directory, env, call):
     assert missing_folder["status"] == "error" and "FileNotFound" in missing_folder["error"], missing_folder
 
 
+async def exercise_iso_creation(directory, env, call, client, place):
+    setup_env = {**env, "GOVC_TLS_CA_CERTS": str(directory / "cert.pem")}
+    disk_store = "/DC0/datastore/LocalDS_0"
+    iso_store = "/DC0/datastore/LocalDS_1"
+    iso_path = "ISO Fixtures/Installer.ISO"
+    fixture = directory / "installer-fixture"
+    fixture.write_bytes(b"installer media fixture")
+    subprocess.run([env["VSPHERE_GOVC"], "datastore.mkdir", f"-ds={iso_store}", "ISO Fixtures"],
+                   env=setup_env, check=True)
+    subprocess.run([env["VSPHERE_GOVC"], "datastore.upload", f"-ds={iso_store}", str(fixture), iso_path],
+                   env=setup_env, check=True)
+    host = "/DC0/host/DC0_C0/DC0_C0_H0"
+    pool = place["pool"] + "/McpIsoPool"
+    subprocess.run([env["VSPHERE_GOVC"], "pool.create", pool], env=setup_env, check=True)
+    args = {**place, "datastore": disk_store, "pool": pool, "network": "VM Network", "vm_name": "McpIso",
+            "iso_datastore": iso_store, "iso_path": iso_path, "host": host}
+
+    for changes, error in [
+        ({"iso_datastore": None}, "Supply both iso_datastore and iso_path"),
+        ({"iso_path": "../Installer.ISO"}, "Use a datastore-relative .iso file path"),
+        ({"iso_path": f"[LocalDS_1] {iso_path}"}, "Use a datastore-relative .iso file path"),
+        ({"iso_path": "ISO Fixtures/missing.iso"}, "was not found"),
+        ({"host": "/DC0/host/DC0_H0/DC0_H0"}, "host in the selected resource pool"),
+    ]:
+        result = await client.call_tool("vm_create", {**args, **changes})
+        assert result.isError and error in result.content[0].text, result
+    assert args["vm_name"] not in await call("inventory", kind="vm")
+
+    result = json.loads(await call("vm_create", **args))
+    info = json.loads(await call("vm_info", vm=args["vm_name"]))["virtualMachines"][0]
+    assert result == {"vm": args["vm_name"], "vm_id": info["self"]["value"],
+                      "iso_backing": f"[LocalDS_1] {iso_path}", "start_connected": True}, result
+    hardware = info["config"]["hardware"]["device"]
+    cdrom, = [dev for dev in hardware if dev.get("backing", {}).get("fileName") == result["iso_backing"]]
+    assert cdrom["connectable"]["startConnected"] is True, cdrom
+    disk, = [dev for dev in hardware if "capacityInKB" in dev]
+    assert disk["backing"]["fileName"].startswith("[LocalDS_0] "), disk
+    assert disk["capacityInKB"] == 16 * 1024 * 1024, disk
+    assert any(dev.get("backing", {}).get("deviceName") == "VM Network" for dev in hardware), hardware
+    assert info["runtime"]["powerState"] == "poweredOff", info["runtime"]
+    host_id = (await call("inventory", kind="host", root=host)).split(maxsplit=1)[0]
+    pool_id = (await call("inventory", kind="pool", root=pool)).split(maxsplit=1)[0]
+    assert info["runtime"]["host"]["value"] == host_id
+    assert info["resourcePool"]["value"] == pool_id
+    await call("vm_delete", vm=args["vm_name"])
+
+    shared = json.loads(await call("vm_create", **{**args, "vm_name": "McpIsoShared", "host": None,
+                                                  "datastore": "LocalDS_1", "iso_datastore": "LocalDS_1"}))
+    assert shared["iso_backing"] == result["iso_backing"], shared
+    await call("vm_delete", vm=shared["vm"])
+
+
 async def exercise(directory, env, server):
     guest_id = await exercise_guest_os_fixture()
     decision = "decline"
@@ -177,8 +229,11 @@ async def exercise(directory, env, server):
         })).isError
         await exercise_datastores(directory, env, call)
         place = dict(datastore="LocalDS_0", pool="/DC0/host/DC0_C0/Resources", folder="/DC0/vm")
+        await exercise_iso_creation(directory, env, call, client, place)
         vm = "McpSmoke"
-        await call("vm_create", vm_name=vm, network="VM Network", guest_id=guest_id, **place)
+        assert await call("vm_create", vm_name=vm, network="VM Network", guest_id=guest_id, **place) == "Completed"
+        original = json.loads(await call("vm_info", vm=vm))["virtualMachines"][0]
+        assert original["runtime"]["powerState"] == "poweredOff", original["runtime"]
         await call("vm_reconfigure", vm=vm, cpu=3, memory_mb=3072)
         info = json.loads(await call("vm_info", vm=vm))["virtualMachines"][0]
         assert info["config"]["hardware"]["numCPU"] == 3
@@ -266,6 +321,7 @@ def main():
         env.update(GOVC_URL="https://" + address + "/sdk", GOVC_USERNAME="user", GOVC_PASSWORD="pass",
                    VSPHERE_CONFIG_DIR=str(directory/"profile"), GOVC_PERSIST_SESSION="false",
                    VSPHERE_GOVC=args.govc, GOVC_DATACENTER="DC0", GOVC_DATASTORE="LocalDS_0")
+        subprocess.run([sys.executable, str(Path(__file__).with_name("iso_placement.py"))], env=env, check=True)
         with subprocess.Popen([args.vcsim, "-l", address, "-api-version", "9.0.0.0", "-ds", "2", "-tlscert", str(directory/"cert.pem"),
                                "-tlskey", str(directory/"key.pem")], cwd=directory,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as sim:

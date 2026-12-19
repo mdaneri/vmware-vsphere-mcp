@@ -1,3 +1,4 @@
+import asyncio
 from typing import Annotated, Literal
 
 from pydantic import Field
@@ -9,6 +10,7 @@ import guest_os
 import networks
 import transfers
 import vm_console
+import vm_creation
 
 Positive = Annotated[int, Field(gt=0)]
 
@@ -36,8 +38,22 @@ async def vm_info(vm: str):
 
 @mcp.tool()
 async def vm_create(vm_name: str, datastore: str, pool: str, folder: str, network: str, cpu: Positive = 2,
-                    memory_mb: Positive = 2048, disk_gb: Positive = 16, guest_id: str = "otherGuest64"):
-    """Create a powered-off VM with a new disk and an attached adapter."""
+                    memory_mb: Positive = 2048, disk_gb: Positive = 16, guest_id: str = "otherGuest64",
+                    iso_datastore: str | None = None, iso_path: str | None = None, host: str | None = None):
+    """Create a powered-off VM with a new disk and an attached adapter.
+
+    Supply iso_datastore and iso_path together to attach an installer ISO at power-on.
+    Use a datastore-relative .iso path with forward slashes. The ISO datastore can
+    differ from the disk datastore. For host-local media, supply a compatible host
+    from the selected pool. Use exact inventory paths or IDs to disambiguate names.
+    """
+    if iso_datastore is not None or iso_path is not None:
+        if iso_datastore is None or iso_path is None:
+            raise ValueError("Supply both iso_datastore and iso_path to attach an installer ISO.")
+        return await asyncio.to_thread(vm_creation.create_with_iso, name(vm_name), datastore, pool, folder,
+            network, cpu, memory_mb, disk_gb, safe(guest_id), iso_datastore, iso_path, host)
+    if host is not None:
+        raise ValueError("Supply host with iso_datastore and iso_path for ISO placement.")
     return await run("vm.create", "-on=false", *flags(ds=datastore, pool=pool, folder=folder,
         net=network, c=cpu, m=memory_mb, disk=f"{disk_gb}GB", g=guest_id), name(vm_name))
 

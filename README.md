@@ -50,6 +50,8 @@ For a trusted private CA, set GOVC_TLS_CA_CERTS or the profile's caFile to an ab
 
 Use a vCenter account with permission for the requested operation and placement. Guest operations require responsive VMware Tools. For physical uplink changes, identify the intended NIC and review existing backing first.
 
+Before creating a VM, use `vm_guest_ids` to look up the guest OS choices for the default VM configuration of the intended host or cluster. Supply exactly one `host` or `cluster` using an absolute inventory path or an ID from `inventory` with the corresponding `kind`. The optional `filter` matches part of the ID or display name case-insensitively, for example `{"cluster": "/DC0/host/DC0_C0", "filter": "rocky"}`. The result identifies the queried placement by kind, name, and ID. Copy the returned `guest_id` verbatim into `vm_create`. [vSphere Environment Browser API](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.EnvironmentBrowser.html)
+
 Call `inventory` with `kind="datastore"` to get exact inventory paths or IDs for `datastore_list`. This example searches two datastores under `Install Media` for ISO files. Omit `folder` to start at the root and `extension` to include both files and directories. Recursion is off by default.
 
 ```json

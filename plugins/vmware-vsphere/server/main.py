@@ -5,6 +5,7 @@ from pydantic import Field
 from backend import flags, mcp, name, run, safe
 import certificate
 import datastores
+import guest_os
 import networks
 import transfers
 
@@ -18,10 +19,11 @@ async def connection_status():
 
 
 @mcp.tool()
-async def inventory(kind: Literal["vm", "host", "network", "datastore", "pool", "folder", "switch", "datacenter"], root: str = "/"):
+async def inventory(kind: Literal["vm", "host", "network", "datastore", "pool", "folder", "switch", "datacenter", "cluster"], root: str = "/"):
     """Find objects by type. Return inventory paths and IDs for exact selection."""
     types = {"vm":"VirtualMachine", "host":"HostSystem", "network":"Network", "datastore":"Datastore",
-             "pool":"ResourcePool", "folder":"Folder", "switch":"DistributedVirtualSwitch", "datacenter":"Datacenter"}
+             "pool":"ResourcePool", "folder":"Folder", "switch":"DistributedVirtualSwitch", "datacenter":"Datacenter",
+             "cluster":"ClusterComputeResource"}
     return await run("find", "-l", "-I", safe(root), "-type", types[kind])
 
 

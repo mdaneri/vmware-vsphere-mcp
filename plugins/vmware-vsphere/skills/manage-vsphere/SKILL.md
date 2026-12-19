@@ -5,6 +5,8 @@ description: Manage vCenter virtual machines, adapters, standard and distributed
 
 Start with connection_status and inventory. Select exact objects in the operator's datacenter. For a VM, inspect vm_info and vm_devices before changing hardware. Guest shutdown and restart require a responsive VMware Tools guest. Use snapshot_change for explicit snapshots and vm_clone for independent copies.
 
+Before creating a VM for a particular OS, use vm_guest_ids with the intended host or cluster from inventory. Filter by the OS name or ID and use the returned guest_id exactly as shown in vm_create.
+
 Use datastore_list with exact inventory paths or Datastore IDs from inventory to browse selected datastores. Omit folder to browse the root. For ISO searches, set recursive to true and extension to .iso. Check each datastore's status before reporting zero matches.
 
 Standard switches and their port groups belong to a host. A distributed switch belongs to the datacenter and must have a participating host before a VM on that host can use its port group. For host membership or uplink changes, identify the exact host, switch, existing backing and intended physical NICs. An uplink list replaces the entire backing. Keep the management path reachable. Use managed object IDs where a tool requests an ID.

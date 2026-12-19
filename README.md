@@ -43,6 +43,7 @@ For a trusted private CA, set GOVC_TLS_CA_CERTS or the profile's caFile to an ab
 | Inventory | Read connection status and find datacenters, folders, hosts, pools, datastores, VMs, networks and distributed switches. |
 | Datastore files | Use `datastore_list` to browse file and directory metadata in selected datastores. |
 | VMs | Create, inspect, rename, clone and delete. Power on or off, request guest shutdown or restart, manage snapshots, change CPU and memory, and add, grow or detach disks. |
+| Console | Use `vm_console_screenshot` with an exact VM inventory path to inspect the console of a powered-on VM. |
 | Networking | Add, move, connect, disconnect and remove VM adapters. Create, change and remove standard switches, distributed switches and port groups. Configure VLANs, host membership and uplinks. An explicit uplink list replaces the host's complete backing. |
 | OVA | Inspect a descriptor, import with placement and network mappings, or export a powered-off VM to a new OVA. Supply an absolute local or share path accessible to the MCP process. Export staging needs space for the OVF package and its OVA. |
 | Content Library | List libraries and items, upload an OVA, capture a VM as an OVF item, and deploy a library item with datastore, pool, folder and network mappings. |
@@ -51,6 +52,8 @@ For a trusted private CA, set GOVC_TLS_CA_CERTS or the profile's caFile to an ab
 Use a vCenter account with permission for the requested operation and placement. Guest operations require responsive VMware Tools. For physical uplink changes, identify the intended NIC and review existing backing first.
 
 Before creating a VM, use `vm_guest_ids` to look up the guest OS choices for the default VM configuration of the intended host or cluster. Supply exactly one `host` or `cluster` using an absolute inventory path or an ID from `inventory` with the corresponding `kind`. The optional `filter` matches part of the ID or display name case-insensitively, for example `{"cluster": "/DC0/host/DC0_C0", "filter": "rocky"}`. The result identifies the queried placement by kind, name, and ID. Copy the returned `guest_id` verbatim into `vm_create`. [vSphere Environment Browser API](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.EnvironmentBrowser.html)
+
+Get the VM's absolute path with `inventory(kind="vm")` and pass it to `vm_console_screenshot`, for example `{"vm": "/DC0/vm/Installer"}`. The tool returns one PNG image in the MCP response using the configured vCenter account and its console permissions.
 
 Call `inventory` with `kind="datastore"` to get exact inventory paths or IDs for `datastore_list`. This example searches two datastores under `Install Media` for ISO files. Omit `folder` to start at the root and `extension` to include both files and directories. Recursion is off by default.
 
@@ -70,6 +73,8 @@ Each match includes the datastore name, datastore-relative path and entry type. 
 GitHub Actions runs the simulator and a native credential-store round trip on Windows, macOS and Linux. CI uses disposable credentials and an isolated simulator, and requires no lab secrets. Live verification on vCenter 9.1.1.0 build 25712839 covered inventory, VM creation and power, hardware changes, snapshots, full clones, standard and distributed switching, OVA file export and reimport, and both upload and VM capture followed by Content Library deployment.
 
 The simulator test starts its own TLS-enabled vcsim, exercises approval and rejection over MCP, and checks VM, network, OVA import and library workflows. Its fixture has no guest OS. It reports unsupported simulated server methods explicitly.
+
+Console screenshot tests verify powered-off and missing VM errors against vcsim. MCP fixtures cover successful image transport and permission failures because vcsim does not serve console images.
 
 ```powershell
 uv run --locked --project plugins/vmware-vsphere/server python tests/simulator.py --govc C:/tools/govc.exe --vcsim C:/tools/vcsim.exe

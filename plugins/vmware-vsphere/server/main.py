@@ -8,6 +8,7 @@ import datastores
 import guest_os
 import networks
 import transfers
+import vm_console
 
 Positive = Annotated[int, Field(gt=0)]
 

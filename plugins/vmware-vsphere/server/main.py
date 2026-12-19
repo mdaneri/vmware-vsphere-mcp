@@ -6,6 +6,7 @@ from pydantic import Field
 from backend import flags, mcp, name, run, safe
 import certificate
 import datastores
+import guest_ops
 import guest_os
 import networks
 import transfers

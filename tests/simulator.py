@@ -20,6 +20,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.types import ElicitResult
 from mcp.client.stdio import stdio_client
 
+from console_capture import exercise_console_capture
 from guest_os_checks import exercise_guest_os_fixture
 
 ROOT = Path(__file__).resolve().parents[1] / "plugins/vmware-vsphere"
@@ -111,6 +112,8 @@ async def exercise(directory, env, server):
         assert datastore_tool.annotations.readOnlyHint is True
         guest_os_tool = next(tool for tool in listed if tool.name == "vm_guest_ids")
         assert guest_os_tool.annotations.readOnlyHint is True
+        console_tool = next(tool for tool in listed if tool.name == "vm_console_screenshot")
+        assert console_tool.annotations.readOnlyHint is True
 
         async def call(tool, **args):
             result = await client.call_tool(tool, args)
@@ -180,7 +183,19 @@ async def exercise(directory, env, server):
         info = json.loads(await call("vm_info", vm=vm))["virtualMachines"][0]
         assert info["config"]["hardware"]["numCPU"] == 3
         assert info["config"]["guestId"] == guest_id
+        console_args = {"vm": f"/DC0/vm/{vm}"}
+        powered_off = await client.call_tool("vm_console_screenshot", console_args)
+        assert powered_off.isError and "must be powered on" in powered_off.content[0].text, powered_off
+        for path in ("/DC0/vm/Missing", "/DC0/vm"):
+            invalid_vm = await client.call_tool("vm_console_screenshot", {"vm": path})
+            assert invalid_vm.isError and "No accessible VM" in invalid_vm.content[0].text, invalid_vm
         await call("vm_power", vm=vm, action="on")
+        screenshot = await client.call_tool("vm_console_screenshot", console_args)
+        if screenshot.isError:
+            assert "did not provide a console screenshot" in screenshot.content[0].text, screenshot
+            print("Simulator lacks /screen console images. MCP fixtures cover PNG and permission responses.", flush=True)
+        else:
+            assert screenshot.content[0].type == "image" and screenshot.content[0].mimeType == "image/png"
         await call("vm_power", vm=vm, action="off")
         await call("snapshot_change", vm=vm, action="create", snapshot="s1")
         assert "s1" in await call("snapshots", vm=vm)
@@ -262,6 +277,7 @@ def main():
                     except OSError:
                         time.sleep(.1)
                 asyncio.run(exercise(directory, env, args.server))
+                asyncio.run(exercise_console_capture())
             finally:
                 sim.terminate()
 

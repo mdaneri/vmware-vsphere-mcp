@@ -70,7 +70,7 @@ def flags(**kwargs):
     return [f"-{key}={safe(str(value))}" for key, value in kwargs.items() if value is not None]
 
 
-async def run(*args, binary=None, local=False):
+async def run_govc(*args, binary=None, local=False):
     env = os.environ.copy()
     if not local:
         trusted_ca = await asyncio.to_thread(ca_file, endpoint())
@@ -86,14 +86,20 @@ async def run(*args, binary=None, local=False):
     except asyncio.CancelledError:
         if proc.returncode is None:
             proc.kill()
-        await proc.wait()
+        await proc.communicate()
         raise
-    if proc.returncode:
+    return out, err, proc.returncode
+
+
+async def run(*args, binary=None, local=False):
+    credentials = (os.getenv("GOVC_PASSWORD"), os.getenv("GOVC_USERNAME"))
+    out, err, returncode = await run_govc(*args, binary=binary, local=local)
+    if returncode:
         msg = err.decode(errors="replace").strip()[-3000:]
         if "certificate signed by unknown authority" in msg:
             msg += " Use certificate_review to inspect and approve this endpoint, or configure a trusted CA."
-        for key in ("GOVC_PASSWORD", "GOVC_USERNAME"):
-            if env.get(key):
-                msg = msg.replace(env[key], "[redacted]")
-        raise ValueError(msg or f"Command failed with status {proc.returncode}")
+        for credential in credentials:
+            if credential:
+                msg = msg.replace(credential, "[redacted]")
+        raise ValueError(msg or f"Command failed with status {returncode}")
     return out.decode(errors="replace").strip() or "Completed"

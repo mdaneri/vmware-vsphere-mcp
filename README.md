@@ -41,6 +41,7 @@ For a trusted private CA, set GOVC_TLS_CA_CERTS or the profile's caFile to an ab
 | Area | Tools and behavior |
 | --- | --- |
 | Inventory | Read connection status and find datacenters, folders, hosts, pools, datastores, VMs, networks and distributed switches. |
+| Placement | Use `datastore_info` for capacity, free space and per-host mounts. Use `host_placement` for an ESXi host's connection and maintenance state and available VM networks, including distributed port groups. |
 | Datastore files | Use `datastore_list` to browse file and directory metadata in selected datastores. |
 | VMs | Create, inspect, rename, clone and delete. Power on or off, request guest shutdown or restart, manage snapshots, change CPU and memory, and add, grow or detach disks. |
 | Console | Use `vm_console_screenshot` with an exact VM inventory path to inspect the console of a powered-on VM. |
@@ -50,6 +51,8 @@ For a trusted private CA, set GOVC_TLS_CA_CERTS or the profile's caFile to an ab
 | Transfers | Poll job_status using the returned ID. job_cancel stops the local worker. Check vCenter tasks and target objects before retrying interrupted work. Job handles last for the current server session. |
 
 Use a vCenter account with permission for the requested operation and placement. Guest operations require responsive VMware Tools. For physical uplink changes, identify the intended NIC and review existing backing first.
+
+Pass an exact inventory path or managed object ID from `inventory` to `datastore_info` or `host_placement`. Match a datastore mount's `host_id` to the host's `id` and network IDs to inventory. Capacity and free space are in bytes and are null for inaccessible datastores. Check each mount's `mounted`, `accessible` and `access_mode` fields before selecting the host for storage. Mount accessibility can be null when vSphere omits it. Network results reflect the host's vSphere inventory.
 
 Before creating a VM, use `vm_guest_ids` to look up the guest OS choices for the default VM configuration of the intended host or cluster. Supply exactly one `host` or `cluster` using an absolute inventory path or an ID from `inventory` with the corresponding `kind`. The optional `filter` matches part of the ID or display name case-insensitively, for example `{"cluster": "/DC0/host/DC0_C0", "filter": "rocky"}`. The result identifies the queried placement by kind, name, and ID. Copy the returned `guest_id` verbatim into `vm_create`. [vSphere Environment Browser API](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.EnvironmentBrowser.html)
 

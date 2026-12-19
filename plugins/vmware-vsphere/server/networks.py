@@ -1,6 +1,8 @@
 import asyncio
+import re
 from typing import Annotated, Literal
 
+from mcp.types import ToolAnnotations
 from pyVim.task import WaitForTask
 from pyVmomi import vim
 from pydantic import Field
@@ -17,6 +19,41 @@ async def host_networks(host: str):
     switches, groups = await asyncio.gather(run("host.vswitch.info", "-json", *flags(host=host)),
                                              run("host.portgroup.info", "-json", *flags(host=host)))
     return {"switches": switches, "port_groups": groups}
+
+
+def describe_host_placement(host):
+    runtime = host.runtime
+    networks = []
+    for network in host.network:
+        if isinstance(network, vim.dvs.DistributedVirtualPortgroup) and network.config.uplink:
+            continue
+        networks.append({"id": network._GetMoId(), "name": network.name, "type": network._wsdlName})
+    return {
+        "id": host._GetMoId(),
+        "name": host.name,
+        "connection_state": runtime.connectionState,
+        "in_maintenance_mode": runtime.inMaintenanceMode,
+        "networks": networks,
+    }
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def host_placement(host: str) -> dict:
+    """Read an ESXi host's connection and maintenance state and vSphere network inventory.
+
+    Use an absolute host inventory path or a HostSystem ID from inventory.
+    Includes distributed port groups reported for this host. Groups marked as uplinks are omitted.
+    """
+    with session() as si:
+        if host.startswith("/"):
+            selected = si.content.searchIndex.FindByInventoryPath(host)
+        elif re.fullmatch(r"[A-Za-z0-9_-]+", host):
+            selected = vim.HostSystem(host, si._stub)
+        else:
+            selected = None
+        if not isinstance(selected, vim.HostSystem):
+            raise ValueError("Select an existing host by its absolute inventory path or HostSystem ID from inventory.")
+        return describe_host_placement(selected)
 
 
 @mcp.tool()

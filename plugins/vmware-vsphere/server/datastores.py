@@ -1,4 +1,4 @@
-"""Read file and directory metadata from selected datastores."""
+"""Read datastore placement and file metadata."""
 import asyncio
 import posixpath
 import re
@@ -28,6 +28,40 @@ def resolve_datastore(si, selector):
     elif re.fullmatch(r"[A-Za-z0-9_-]+", selector):
         return vim.Datastore(selector, si._stub)
     raise ValueError("Select an existing datastore by its absolute inventory path or Datastore ID from inventory.")
+
+
+def describe_datastore(datastore):
+    summary = datastore.summary
+    return {
+        "id": datastore._GetMoId(),
+        "name": summary.name,
+        "type": summary.type,
+        "accessible": summary.accessible,
+        "capacity_bytes": summary.capacity if summary.accessible else None,
+        "free_space_bytes": summary.freeSpace if summary.accessible else None,
+        "host_mounts": [
+            {
+                "host_id": mount.key._GetMoId(),
+                # The vSphere API defaults an omitted mounted flag to true.
+                "mounted": mount.mountInfo.mounted is not False,
+                "accessible": mount.mountInfo.accessible,
+                "access_mode": mount.mountInfo.accessMode,
+            }
+            for mount in datastore.host
+        ],
+    }
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def datastore_info(datastore: str) -> dict:
+    """Read capacity, free space and accessibility, including mount and access mode per host.
+
+    Use an absolute datastore inventory path or a Datastore ID from inventory.
+    Capacity and free space are in bytes and are null if the datastore is inaccessible.
+    A null host accessibility value means that vSphere did not report it.
+    """
+    with session() as si:
+        return describe_datastore(resolve_datastore(si, datastore))
 
 
 def browse(si, datastore, name, folder, recursive, extension):

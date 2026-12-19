@@ -22,6 +22,7 @@ from mcp.client.stdio import stdio_client
 
 from console_capture import exercise_console_capture
 from guest_os_checks import exercise_guest_os_fixture
+from placement_checks import exercise_placement, exercise_placement_fixtures
 
 ROOT = Path(__file__).resolve().parents[1] / "plugins/vmware-vsphere"
 
@@ -284,6 +285,7 @@ async def exercise(directory, env, server):
         await call("distributed_switch_edit", switch="mcpDVS", mtu=1600)
         await call("distributed_portgroup_create", switch="mcpDVS", group="mcpDPG", vlan=42)
         await call("distributed_portgroup_edit", group="mcpDPG", vlan=43)
+        await exercise_placement(client, call, listed)
         ova = str(directory / "smoke.ova")
         try:
             await transfer("ova_export", vm=vm, destination=ova)
@@ -316,6 +318,7 @@ def main():
     parser.add_argument("--vcsim", required=True)
     parser.add_argument("--server", type=Path, help="Override the normal plugin manifest entry point.")
     args = parser.parse_args()
+    exercise_placement_fixtures(ROOT / "server")
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         certificate(directory)

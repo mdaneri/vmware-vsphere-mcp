@@ -68,6 +68,8 @@ Call `inventory` with `kind="datastore"` to get exact inventory paths or IDs for
 
 Each match includes the datastore name, datastore-relative path and entry type. An `ok` datastore result with `entries: []` means zero matches. A datastore that could not be searched has `status: "error"` and an error message. Browsing uses the configured vCenter account and requires its `Datastore.Browse` privilege on the selected datastore. [vSphere Datastore Browser API](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.host.DatastoreBrowser.html)
 
+To create a VM with an installer, pass `iso_datastore` and `iso_path` to `vm_create` along with the usual placement arguments. For example, use `/DC0/datastore/LocalDS_1` and `Install Media/Linux.iso` while keeping `datastore` set to the disk datastore. For host-local media, set `host` to the inventory path of a host in the selected resource pool with access to both datastores and the selected network. ISO-backed creation requires `Datastore.Browse` on the ISO datastore. The VM stays powered off with its virtual CD/DVD set to connect at power-on. The result includes the VM ID and the configured `[datastore] path` backing.
+
 ## Verification
 
 GitHub Actions runs the simulator and a native credential-store round trip on Windows, macOS and Linux. CI uses disposable credentials and an isolated simulator, and requires no lab secrets. Live verification on vCenter 9.1.1.0 build 25712839 covered inventory, VM creation and power, hardware changes, snapshots, full clones, standard and distributed switching, OVA file export and reimport, and both upload and VM capture followed by Content Library deployment.

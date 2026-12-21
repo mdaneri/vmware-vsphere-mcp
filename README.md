@@ -2,7 +2,7 @@
 
 A local Codex plugin for vCenter VM lifecycle and hardware, standard and distributed networking, OVA files, and Content Library appliances. The first release targets vCenter 9.1. It uses shared vSphere APIs for intended 9.0 compatibility. Live results are specific to the tested build; 8.x compatibility is unverified.
 
-See the [version history](VERSIONS.md) for changes by release.
+See the [architecture](ARCHITECTURE.md) for how the plugin connects to vCenter and the planned migration from `govc` to pyVmomi and REST. The [version history](VERSIONS.md) lists changes by release.
 
 ## Install
 

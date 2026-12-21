@@ -24,6 +24,10 @@ class SessionError(ValueError):
     pass
 
 
+class TaskUncertain(ConnectionError):
+    pass
+
+
 class VerificationError(SessionError):
     def __init__(self, operation, vm_id, cause):
         super().__init__(f"{operation} completed for {vm_id}, but verification failed. "
@@ -272,6 +276,8 @@ def execute(operation, read):
         token = _retry_config.set(retry)
         try:
             return operation()
+        except TaskUncertain as exc:
+            raise SessionError(f"Task {exc}. {UNKNOWN}") from None
         except Expired as exc:
             retry = exc.config
             if not read:

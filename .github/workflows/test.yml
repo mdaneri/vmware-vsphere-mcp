@@ -20,6 +20,8 @@ jobs:
         run: uv sync --locked --project plugins/vmware-vsphere/server --python 3.13
       - name: Verify shared vCenter sessions
         run: uv run --locked --project plugins/vmware-vsphere/server python tests/session_lifecycle.py
+      - name: Verify Content Library REST operations
+        run: uv run --locked --project plugins/vmware-vsphere/server python tests/content_library_rest.py
       - name: Verify Guest Operations with SDK and loopback HTTPS fixtures
         run: uv run --locked --project plugins/vmware-vsphere/server python tests/guest_operations.py
       - name: Install govc and vcsim

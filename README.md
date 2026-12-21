@@ -106,11 +106,14 @@ Program arguments are encoded for POSIX shells or Windows executables using stan
 
 GitHub Actions runs the simulator and a native credential-store round trip on Windows, macOS and Linux. CI uses disposable credentials and an isolated simulator, and requires no lab secrets. Live verification on vCenter 9.1.1.0 build 25712839 covered inventory, VM creation and power, hardware changes, snapshots, full clones, standard and distributed switching, OVA file export and reimport, and both upload and VM capture followed by Content Library deployment.
 
+The Content Library fixtures cover the current REST binding, interrupted uploads and uncertain write outcomes. The simulator exercises the legacy REST binding. The live results above predate the REST migration.
+
 The simulator test starts its own TLS-enabled vcsim, exercises approval and rejection over MCP, and checks VM, network, OVA import and library workflows. It verifies Guest Operations readiness for VMs without VMware Tools. SDK and loopback HTTPS fixtures cover guest authentication, file transfers and process operations because the simulator fixture has no guest OS.
 
 Console screenshot tests verify powered-off and missing VM errors against vcsim. MCP fixtures cover successful image transport and permission failures because vcsim does not serve console images.
 
 ```powershell
+uv run --locked --project plugins/vmware-vsphere/server python tests/content_library_rest.py
 uv run --locked --project plugins/vmware-vsphere/server python tests/simulator.py --govc C:/tools/govc.exe --vcsim C:/tools/vcsim.exe
 uv run --locked --project plugins/vmware-vsphere/server python tests/guest_operations.py
 ```

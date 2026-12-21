@@ -24,6 +24,11 @@ class SessionError(ValueError):
     pass
 
 
+class UnknownWrite(SessionError):
+    def __init__(self):
+        super().__init__(UNKNOWN)
+
+
 class VerificationError(SessionError):
     def __init__(self, operation, vm_id, cause):
         super().__init__(f"{operation} completed for {vm_id}, but verification failed. "
@@ -50,6 +55,7 @@ class Expired(SessionError):
 UNKNOWN = "Write outcome unknown. Check the task or target state before retrying."
 _retry_config = ContextVar("retry_config", default=None)
 _stopping = ContextVar("stopping", default=None)
+_operation = ContextVar("operation_config", default=None)
 _current = ContextVar("vcenter_config", default=None)
 
 
@@ -72,6 +78,10 @@ def credentials():
         return _profile_credentials(path, (stat.st_ino, stat.st_mtime_ns)).copy()
     except Exception:
         raise SessionError("Could not read the local vCenter profile or credential store.") from None
+
+
+def current_config():
+    return _current.get()
 
 
 def endpoint():
@@ -110,13 +120,24 @@ class Config:
         return context
 
 
+class RestNotFound(SessionError):
+    pass
+
+
 class RestClient:
     """One Automation API session. Use independent connections for concurrent requests."""
     def __init__(self, config, context):
         self.url = config.url
         self.context = context
         auth = base64.b64encode(f"{config.username}:{config.password}".encode()).decode()
-        self.token = self._send("POST", "/api/session", {"Authorization": "Basic " + auth})
+        headers = {"Authorization": "Basic " + auth}
+        self.legacy = False
+        try:
+            self.token = self._send("POST", "/api/session", headers)
+        except RestNotFound:
+            # Older vCenter endpoints and vcsim expose only the /rest binding.
+            self.legacy = True
+            self.token = self._send("POST", "/rest/com/vmware/cis/session", headers)["value"]
         if not isinstance(self.token, str) or not self.token:
             raise SessionError("Invalid REST login response.")
 
@@ -125,6 +146,8 @@ class RestClient:
                                      context=self.context, timeout=60)) as conn:
             conn.request(method, path, body, headers)
             with conn.getresponse() as response:
+                if response.status == 404:
+                    raise RestNotFound("vCenter REST returned HTTP 404.")
                 if response.status == 401:
                     raise Expired()
                 if not 200 <= response.status < 300:
@@ -134,14 +157,28 @@ class RestClient:
                 data = response.read()
                 return json.loads(data) if data else None
 
-    def request(self, method, path, body=None):
-        if not path.startswith("/api/"):
+    def request(self, method, path, body=None, *, token=None):
+        if not path.startswith("/api/") and not (self.legacy and path.startswith("/rest/com/vmware/")):
             raise SessionError("Expected a vCenter API path.")
         headers = {"vmware-api-session-id": self.token, "Content-Type": "application/json"}
-        return self._send(method, path, headers, json.dumps(body) if body is not None else None)
+        if token:
+            headers["Client-Token"] = token
+        data = self._send(method, path, headers, json.dumps(body) if body is not None else None)
+        return data.get("value") if path.startswith("/rest/") and data else data
+
+    def upload(self, uri, chunks, size):
+        target = urlsplit(uri)
+        if (target.scheme != "https" or target.username is not None or target.fragment
+                or target.hostname != self.url.hostname or (target.port or 443) != (self.url.port or 443)
+                or not target.path.startswith("/") or target.path.startswith("//")):
+            raise SessionError("Unexpected Content Library upload endpoint.")
+        path = target.path + ("?" + target.query if target.query else "")
+        self._send("PUT", path, {"vmware-api-session-id": self.token,
+                                 "Content-Type": "application/octet-stream",
+                                 "Content-Length": str(size)}, chunks)
 
     def close(self):
-        self.request("DELETE", "/api/session")
+        self.request("DELETE", "/rest/com/vmware/cis/session" if self.legacy else "/api/session")
 
 
 @dataclass(eq=False)
@@ -182,8 +219,18 @@ class Sessions:
         self.config = self.context = None
         self.failed_until.clear()
 
+    @contextmanager
+    def transfer(self):
+        """Pin a multi-request transfer and let it reconcile during shutdown."""
+        with self.lease("rest"):
+            token = _operation.set(current_config())
+            try:
+                yield
+            finally:
+                _operation.reset(token)
+
     def _acquire(self, kind):
-        if self.closed:
+        if self.closed and _operation.get() is None:
             raise SessionError("vCenter sessions are shutting down.")
         try:
             config = Config.load()
@@ -195,6 +242,8 @@ class Sessions:
             self._reset()
             raise SessionError("Check vCenter credentials and TLS trust. Use certificate_review for certificate changes.") from None
 
+        if _operation.get() not in (None, config):
+            raise SessionError("vCenter configuration changed during the operation.")
         if _retry_config.get() not in (None, config):
             raise SessionError("vCenter configuration changed during refresh. Repeat the read.")
         now = time.monotonic()
@@ -275,7 +324,7 @@ def execute(operation, read):
         except Expired as exc:
             retry = exc.config
             if not read:
-                raise SessionError(UNKNOWN) from None
+                raise UnknownWrite() from None
             if attempt:
                 raise SessionError("vCenter session expired again after refresh.") from None
         except vmodl.MethodFault as exc:
@@ -283,7 +332,9 @@ def execute(operation, read):
         except SessionError:
             raise
         except Exception:
-            raise SessionError("vCenter communication failed." if read else UNKNOWN) from None
+            if read:
+                raise SessionError("vCenter communication failed.") from None
+            raise UnknownWrite() from None
         finally:
             _retry_config.reset(token)
 

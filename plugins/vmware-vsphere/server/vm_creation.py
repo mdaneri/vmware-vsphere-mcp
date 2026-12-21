@@ -5,7 +5,7 @@ import re
 from pyVmomi import vim
 
 from backend import safe, session
-from sessions import SessionError, sdk, wait_task
+from sessions import SessionError, sdk, verify_write, wait_task
 from datastores import browse
 
 device = vim.vm.device
@@ -143,10 +143,11 @@ def create_with_iso(vm_name, datastore, pool, folder, network, cpu, memory_mb, d
         spec = config_spec(vm_name, cpu, memory_mb, disk_gb, guest_id, disk_store, target_network, backing)
         task = target_folder.CreateVM_Task(config=spec, pool=target_pool, host=target_host)
         vm = wait_task(task)
-        config = vm.config
-        for cdrom in config.hardware.device if config else ():
-            if (isinstance(cdrom, device.VirtualCdrom) and isinstance(cdrom.backing, device.VirtualCdrom.IsoBackingInfo)
-                    and cdrom.backing.fileName == backing and cdrom.connectable and cdrom.connectable.startConnected):
-                return {"vm": vm.name, "vm_id": vm._moId, "iso_backing": cdrom.backing.fileName,
-                        "start_connected": cdrom.connectable.startConnected}
+        with verify_write("VM creation", vm._moId):
+            config = vm.config
+            for cdrom in config.hardware.device if config else ():
+                if (isinstance(cdrom, device.VirtualCdrom) and isinstance(cdrom.backing, device.VirtualCdrom.IsoBackingInfo)
+                        and cdrom.backing.fileName == backing and cdrom.connectable and cdrom.connectable.startConnected):
+                    return {"vm": vm.name, "vm_id": vm._moId, "iso_backing": cdrom.backing.fileName,
+                            "start_connected": cdrom.connectable.startConnected}
         raise SessionError(f"VM {vm_name!r} ({vm._moId}) was created but the requested CD/DVD backing was not verified.")

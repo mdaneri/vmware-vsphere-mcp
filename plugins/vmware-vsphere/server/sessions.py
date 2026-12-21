@@ -24,6 +24,23 @@ class SessionError(ValueError):
     pass
 
 
+class VerificationError(SessionError):
+    def __init__(self, operation, vm_id, cause):
+        super().__init__(f"{operation} completed for {vm_id}, but verification failed. "
+                         "Check the VM state before retrying.")
+        self.invalidate = isinstance(cause, vim.fault.NotAuthenticated) or not isinstance(
+            cause, (vmodl.MethodFault, SessionError, AttributeError))
+
+
+@contextmanager
+def verify_write(operation, vm_id):
+    """Enter only after the mutation task has reported success."""
+    try:
+        yield
+    except Exception as exc:
+        raise VerificationError(operation, vm_id, exc) from None
+
+
 class Expired(SessionError):
     def __init__(self):
         super().__init__("vCenter session expired.")
@@ -215,6 +232,9 @@ class Sessions:
         except (vim.fault.NotAuthenticated, Expired):
             invalid = True
             raise Expired() from None
+        except VerificationError as exc:
+            invalid = exc.invalidate
+            raise
         except (vmodl.MethodFault, SessionError, AttributeError):
             raise
         except Exception:

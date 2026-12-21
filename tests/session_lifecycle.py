@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import Mock, PropertyMock, patch
 
-from pyVmomi import vim
+from pyVmomi import vim, vmodl
 from simulator import certificate
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins/vmware-vsphere/server"))
@@ -19,6 +19,8 @@ ENV = dict(GOVC_URL="https://vc.invalid/sdk", GOVC_USERNAME="fixture", GOVC_PASS
            GOVC_DATACENTER="test")
 with patch.dict(os.environ, ENV):
     import backend
+    import boot_order
+    import vm_creation
     import networks
     import sessions
     import trust
@@ -77,6 +79,38 @@ class Lifecycle(unittest.TestCase):
             with self.assertRaises(ValueError) as caught:
                 read(fault)
             self.assertNotRegex(str(caught.exception), "secret|ticket|private")
+
+    def test_created_vm_verification_fault(self):
+        folder, vm = Mock(), Mock()
+        vm._moId = "vm-42"
+        type(vm).config = PropertyMock(side_effect=vmodl.fault.SystemError(msg="secret"))
+        folder.CreateVM_Task.return_value.info = Mock(state="success", result=vm)
+        with (patch.object(vm_creation, "vm_folder", return_value=(folder, Mock())),
+              patch.object(vm_creation, "inventory_objects"),
+              patch.object(vm_creation, "select"),
+              patch.object(vm_creation, "placement_host"),
+              patch.object(vm_creation, "browse", return_value=[{"path": "boot.iso"}]),
+              patch.object(vm_creation, "config_spec"),
+              self.assertRaisesRegex(sessions.SessionError, "creation completed.*vm-42.*verification failed") as error):
+            vm_creation.create_with_iso("test", "ds", "pool", "folder", "net", 1, 512, 8, "guest",
+                                        "ds", "boot.iso", None)
+        folder.CreateVM_Task.assert_called_once()
+        self.assertNotRegex(str(error.exception), "secret|rejected")
+
+    def test_boot_order_verification_fault(self):
+        vm = Mock()
+        vm._GetMoId.return_value = "vm-43"
+        vm.ReconfigVM_Task.return_value.info = Mock(state="success")
+        config = vim.vm.ConfigInfo(changeVersion="1", hardware=vim.vm.VirtualHardware())
+        for fault in (vmodl.fault.SystemError, vim.fault.NotAuthenticated):
+            with (patch.object(boot_order, "resolve_vm", return_value=vm),
+                  patch.object(boot_order, "vm_state", side_effect=[(config, "poweredOff"), fault(msg="secret")]),
+                  self.assertRaisesRegex(sessions.SessionError, "change completed.*vm-43.*verification failed") as error):
+                boot_order.boot_order("vm-43", [])
+            vm.ReconfigVM_Task.assert_called_once()
+            vm.ReconfigVM_Task.reset_mock()
+            self.assertNotRegex(str(error.exception), "secret|rejected")
+        self.assertNotIn("soap", self.pool.clients)
 
     def test_no_resubmission_after_lost_task_response(self):
         with patch.object(networks.vim, "DistributedVirtualSwitch") as switch:

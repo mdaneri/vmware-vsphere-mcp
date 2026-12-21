@@ -8,7 +8,7 @@ from mcp.types import ToolAnnotations
 from pyVmomi import vim, vmodl
 
 from backend import mcp, safe, session
-from sessions import SessionError, execute, wait_task
+from sessions import SessionError, execute, verify_write, wait_task
 
 BootOptions = vim.vm.BootOptions
 DEVICE_TYPES = (
@@ -105,8 +105,9 @@ def _boot_order(vm_selector, order):
             options.bootOrder = [devices[selector][0] for selector in order] or [BootOptions.BootableDevice()]
             spec = vim.vm.ConfigSpec(changeVersion=config.changeVersion, bootOptions=options)
             wait_task(vm.ReconfigVM_Task(spec=spec))
-            config, power_state = vm_state(si, vm)
-            devices = boot_devices(config)
+            with verify_write("Boot order change", vm._GetMoId()):
+                config, power_state = vm_state(si, vm)
+                devices = boot_devices(config)
 
         actual_order = configured_order(config.bootOptions)
         if order is not None and actual_order != order:

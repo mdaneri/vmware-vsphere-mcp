@@ -2,7 +2,7 @@
 
 ## 0.1.3
 
-The MCP server now reuses vCenter sessions across pyVmomi tools, including Guest Operations. Concurrent calls share refreshes, and safe reads retry once after confirmed expiry. If a write loses its response, check the task or target state before retrying. The server also provides a separate lazy REST session for upcoming migrations. Existing CLI operations still require `govc`.
+The MCP server now reuses vCenter sessions across pyVmomi tools, including Guest Operations. Concurrent calls share refreshes, and safe reads retry once after confirmed expiry. If a write loses its response, check the task or target state before retrying. If verification fails after VM creation or a boot order change succeeds, the error identifies the VM and confirms that the task completed. The server also provides a separate lazy REST session for upcoming migrations. Existing CLI operations still require `govc`.
 
 ## 0.1.2
 

@@ -1,26 +1,53 @@
 """Shared vCenter connection and govc execution helpers."""
 import asyncio
 import os
+import re
 import shutil
-import ssl
-from contextlib import contextmanager
+from contextlib import asynccontextmanager
+from functools import wraps
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from mcp.server.fastmcp import FastMCP
-from pyVim.connect import Disconnect, SmartConnect
+from sessions import SessionError, Sessions, configured_endpoint, credentials, endpoint
 from trust import ca_file
-from local_profile import local_credentials
 
-mcp = FastMCP("vmware-vsphere")
+sessions = Sessions()
 
-for govc_key, profile_key in (("GOVC_URL", "VCENTER_URL"), ("GOVC_USERNAME", "VCENTER_USER"),
-                              ("GOVC_PASSWORD", "VCENTER_PASSWORD")):
-    if profile_key in os.environ:
-        os.environ.setdefault(govc_key, os.environ[profile_key])
 
-if not any(os.environ.get(k) for k in ("GOVC_URL", "GOVC_USERNAME", "GOVC_PASSWORD")):
-    os.environ.update(local_credentials())
+@asynccontextmanager
+async def lifespan(server):
+    global sessions
+    if sessions.closed:
+        sessions = Sessions()
+    try:
+        yield sessions
+    finally:
+        from transfers import jobs
+
+        sessions.stopping.set()
+        pending = [job["task"] for job in jobs.values() if not job["task"].done()]
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        await asyncio.to_thread(sessions.close)
+
+
+mcp = FastMCP("vmware-vsphere", lifespan=lifespan)
+
+
+def session():
+    return sessions.lease()
+
+
+def worker_tool(**options):
+    """Keep the synchronous Python API while registering an async MCP handler."""
+    def register(fn):
+        @wraps(fn)
+        async def handler(*args, **kwargs):
+            return await asyncio.to_thread(fn, *args, **kwargs)
+        mcp.tool(**options)(handler)
+        return fn
+    return register
 
 
 def executable():
@@ -33,36 +60,16 @@ def executable():
     raise ValueError("Install govc or set VSPHERE_GOVC to its executable.")
 
 
-def endpoint():
-    url = urlsplit(os.environ.get("GOVC_URL", ""))
-    if url.scheme != "https" or not url.hostname or url.username or url.password:
-        raise ValueError("Set GOVC_URL to an HTTPS vCenter URL without credentials.")
-    return url
-
-
-@contextmanager
-def session():
-    url = endpoint()
-    ctx = ssl.create_default_context(cafile=ca_file(url))
-    ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
-    si = SmartConnect(host=url.hostname, port=url.port or 443, user=os.environ["GOVC_USERNAME"],
-                      pwd=os.environ["GOVC_PASSWORD"], sslContext=ctx)
-    try:
-        yield si
-    finally:
-        Disconnect(si)
-
-
 def safe(value):
     if not value or value.startswith("-") or any(c in value for c in "*?[]\x00\r\n"):
-        raise ValueError("Expected a single exact inventory selector or name.")
+        raise SessionError("Expected a single exact inventory selector or name.")
     return value
 
 
 def name(value):
     safe(value)
     if "/" in value or "\\" in value or value in {".", ".."}:
-        raise ValueError("Expected a single object name.")
+        raise SessionError("Expected a single object name.")
     return value
 
 
@@ -73,7 +80,9 @@ def flags(**kwargs):
 async def run_govc(*args, binary=None, local=False):
     env = os.environ.copy()
     if not local:
-        trusted_ca = await asyncio.to_thread(ca_file, endpoint())
+        values = await asyncio.to_thread(credentials)
+        env.update(values)
+        trusted_ca = await asyncio.to_thread(ca_file, configured_endpoint(values))
         if trusted_ca:
             env["GOVC_TLS_CA_CERTS"] = trusted_ca
     env.pop("GOVC_TLS_KNOWN_HOSTS", None)
@@ -88,18 +97,21 @@ async def run_govc(*args, binary=None, local=False):
             proc.kill()
         await proc.communicate()
         raise
+    if proc.returncode:
+        for key in ("GOVC_PASSWORD", "GOVC_USERNAME", "VCENTER_PASSWORD", "VCENTER_USER"):
+            if env.get(key):
+                err = err.replace(env[key].encode(), b"[redacted]")
     return out, err, proc.returncode
 
 
 async def run(*args, binary=None, local=False):
-    credentials = (os.getenv("GOVC_PASSWORD"), os.getenv("GOVC_USERNAME"))
     out, err, returncode = await run_govc(*args, binary=binary, local=local)
     if returncode:
-        msg = err.decode(errors="replace").strip()[-3000:]
+        msg = err.decode(errors="replace").strip()
+        msg = re.sub(r"(?i)https?://\S+", "[redacted URL]", msg)
+        msg = re.sub(r"(?im)(?:vmware-api-session-id|vmware_soap_session|authorization|cookie)[:=].*",
+                     "[redacted]", msg)[-3000:]
         if "certificate signed by unknown authority" in msg:
             msg += " Use certificate_review to inspect and approve this endpoint, or configure a trusted CA."
-        for credential in credentials:
-            if credential:
-                msg = msg.replace(credential, "[redacted]")
         raise ValueError(msg or f"Command failed with status {returncode}")
     return out.decode(errors="replace").strip() or "Completed"

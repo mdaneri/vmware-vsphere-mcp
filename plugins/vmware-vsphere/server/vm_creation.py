@@ -2,10 +2,10 @@
 import posixpath
 import re
 
-from pyVim.task import WaitForTasks
 from pyVmomi import vim
 
 from backend import safe, session
+from sessions import SessionError, sdk, wait_task
 from datastores import browse
 
 device = vim.vm.device
@@ -29,7 +29,7 @@ def select(si, selector, objects, label):
         if not matches:
             matches = [obj for obj in objects if obj.name == selector]
     if len(matches) != 1:
-        raise ValueError(f"Select one {label} by exact inventory path or ID. Could not resolve {selector!r}.")
+        raise SessionError(f"Select one {label} by exact inventory path or ID. Could not resolve {selector!r}.")
     return matches[0]
 
 
@@ -40,12 +40,12 @@ def vm_folder(si, selector):
         folders = inventory_objects(si, si.content.rootFolder, vim.Folder)
         folder = select(si, selector, [f for f in folders if "VirtualMachine" in f.childType], "VM folder")
     if not isinstance(folder, vim.Folder) or "VirtualMachine" not in folder.childType:
-        raise ValueError(f"Select an existing VM folder. Could not resolve {selector!r}.")
+        raise SessionError(f"Select an existing VM folder. Could not resolve {selector!r}.")
     parent = folder.parent
     while isinstance(parent, vim.Folder):
         parent = parent.parent
     if not isinstance(parent, vim.Datacenter):
-        raise ValueError(f"Could not find the datacenter for VM folder {selector!r}.")
+        raise SessionError(f"Could not find the datacenter for VM folder {selector!r}.")
     return folder, parent
 
 
@@ -69,17 +69,17 @@ def placement_host(hosts, disk_store, iso_store, network, requested):
     compatible = [host for host in eligible if host in iso_hosts]
     if requested is not None:
         if requested not in compatible:
-            raise ValueError(f"Host {requested.name!r} cannot place this VM. It must be connected, out of maintenance, "
+            raise SessionError(f"Host {requested.name!r} cannot place this VM. It must be connected, out of maintenance, "
                              f"and have write access to disk datastore {disk_store.name!r}, "
                              f"read access to ISO datastore {iso_store.name!r}, and access to network {network.name!r}.")
         return requested
     if not compatible:
-        raise ValueError(f"No host in the resource pool can access disk datastore {disk_store.name!r}, "
+        raise SessionError(f"No host in the resource pool can access disk datastore {disk_store.name!r}, "
                          f"ISO datastore {iso_store.name!r}, and network {network.name!r}.")
     if len(compatible) == 1:
         return compatible[0]
     if len(compatible) != len(eligible):
-        raise ValueError(f"ISO datastore {iso_store.name!r} is accessible to only some eligible hosts. "
+        raise SessionError(f"ISO datastore {iso_store.name!r} is accessible to only some eligible hosts. "
                          "Specify a compatible host in the selected resource pool.")
     return None
 
@@ -116,12 +116,13 @@ def config_spec(vm_name, cpu, memory_mb, disk_gb, guest_id, disk_store, network,
                             files=vim.vm.FileInfo(vmPathName=f"[{disk_store.name}]"), deviceChange=changes)
 
 
+@sdk()
 def create_with_iso(vm_name, datastore, pool, folder, network, cpu, memory_mb, disk_gb, guest_id,
                     iso_datastore, iso_path, host):
     if (not iso_path.casefold().endswith(".iso") or iso_path.startswith("[") or re.match(r"^[A-Za-z]:", iso_path)
             or any(char in iso_path for char in "\\\x00\n\r")
             or any(part in {"", ".", ".."} for part in iso_path.split("/"))):
-        raise ValueError("Use a datastore-relative .iso file path with forward slashes, such as images/linux.iso.")
+        raise SessionError("Use a datastore-relative .iso file path with forward slashes, such as images/linux.iso.")
 
     with session() as si:
         target_folder, dc = vm_folder(si, folder)
@@ -137,18 +138,15 @@ def create_with_iso(vm_name, datastore, pool, folder, network, cpu, memory_mb, d
         backing = f"[{iso_store.name}] {iso_path}"
         entries = browse(si, iso_store, iso_store.name, posixpath.dirname(iso_path), recursive=False, extension=".iso")
         if not any(entry["path"] == iso_path for entry in entries):
-            raise ValueError(f"Installer ISO {backing!r} was not found.")
+            raise SessionError(f"Installer ISO {backing!r} was not found.")
 
         spec = config_spec(vm_name, cpu, memory_mb, disk_gb, guest_id, disk_store, target_network, backing)
         task = target_folder.CreateVM_Task(config=spec, pool=target_pool, host=target_host)
-        results = []
-        # Read task state without interpreting the simulator's managed method name.
-        WaitForTasks([task], si=si, results=results)
-        vm, = results
+        vm = wait_task(task)
         config = vm.config
         for cdrom in config.hardware.device if config else ():
             if (isinstance(cdrom, device.VirtualCdrom) and isinstance(cdrom.backing, device.VirtualCdrom.IsoBackingInfo)
                     and cdrom.backing.fileName == backing and cdrom.connectable and cdrom.connectable.startConnected):
                 return {"vm": vm.name, "vm_id": vm._moId, "iso_backing": cdrom.backing.fileName,
                         "start_connected": cdrom.connectable.startConnected}
-        raise ValueError(f"VM {vm_name!r} ({vm._moId}) was created but the requested CD/DVD backing was not verified.")
+        raise SessionError(f"VM {vm_name!r} ({vm._moId}) was created but the requested CD/DVD backing was not verified.")

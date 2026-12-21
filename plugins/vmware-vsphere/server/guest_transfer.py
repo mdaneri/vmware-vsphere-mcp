@@ -8,12 +8,13 @@ from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from sessions import SessionError
 from trust import ca_file
 
 CHUNK_SIZE = 1024 * 1024
 
 
-class GuestError(ValueError):
+class GuestError(SessionError):
     """A guest operation error safe to return to an MCP client."""
 
 
@@ -93,7 +94,7 @@ def transfer(ticket, server, host_certificate, method, body=None, size=None):
     except (ssl.SSLError, ValueError):
         raise GuestError("Could not validate the guest file transfer server certificate or address.") from None
     except (OSError, HTTPException):
-        raise GuestError("Guest file transfer was interrupted. Check the source and destination before retrying.") from None
+        raise GuestError("Guest file transfer was interrupted. A write may have an unknown outcome. Check the source and destination before retrying.") from None
 
 
 def receive(response, destination, size, overwrite):

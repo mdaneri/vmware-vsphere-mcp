@@ -271,7 +271,7 @@ async def exercise(directory, env, server):
                 result = json.loads(await call("vm_guest_ids", **{kind: selector}))
             except RuntimeError as exc:
                 # vcsim serializes an empty SharesInfo.Level in its default config option.
-                if "type object 'vim.SharesInfo.Level' has no attribute ''" not in str(exc):
+                if "Invalid empty vim.SharesInfo.Level" not in str(exc):
                     raise
                 print(f"Simulator {kind} config options could not be decoded; covered by SDK fixture", flush=True)
             else:

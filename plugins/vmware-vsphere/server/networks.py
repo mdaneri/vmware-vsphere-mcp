@@ -3,11 +3,11 @@ import re
 from typing import Annotated, Literal
 
 from mcp.types import ToolAnnotations
-from pyVim.task import WaitForTask
 from pyVmomi import vim
 from pydantic import Field
 
-from backend import flags, mcp, name, run, safe, session
+from backend import flags, mcp, name, run, safe, session, worker_tool
+from sessions import SessionError, sdk, wait_task
 
 Vlan = Annotated[int, Field(ge=0, le=4094)]
 Mtu = Annotated[int, Field(ge=1280, le=9000)]
@@ -37,7 +37,8 @@ def describe_host_placement(host):
     }
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+@worker_tool(annotations=ToolAnnotations(readOnlyHint=True))
+@sdk(read=True)
 def host_placement(host: str) -> dict:
     """Read an ESXi host's connection and maintenance state and vSphere network inventory.
 
@@ -52,7 +53,7 @@ def host_placement(host: str) -> dict:
         else:
             selected = None
         if not isinstance(selected, vim.HostSystem):
-            raise ValueError("Select an existing host by its absolute inventory path or HostSystem ID from inventory.")
+            raise SessionError("Select an existing host by its absolute inventory path or HostSystem ID from inventory.")
         return describe_host_placement(selected)
 
 
@@ -62,17 +63,18 @@ async def standard_switch_create(host: str, switch: str, mtu: Mtu = 1500, spare_
     return await run("host.vswitch.add", *flags(host=host, mtu=mtu, nic=spare_nic), name(switch))
 
 
-@mcp.tool()
+@worker_tool()
+@sdk()
 def standard_switch_edit(host_id: str, switch: str, mtu: Mtu | None = None, uplinks: list[str] | None = None):
     """Edit MTU or replace the complete uplink list. host_id is a HostSystem ID such as host-123."""
     if mtu is None and uplinks is None:
-        raise ValueError("Supply an MTU or an uplink list.")
+        raise SessionError("Supply an MTU or an uplink list.")
     with session() as si:
         host = vim.HostSystem(safe(host_id), si._stub)
         system = host.configManager.networkSystem
         current = next((s for s in system.networkInfo.vswitch if s.name == switch), None)
         if current is None:
-            raise ValueError("Standard switch does not exist on this host.")
+            raise SessionError("Standard switch does not exist on this host.")
         spec = current.spec
         if mtu is not None:
             spec.mtu = mtu
@@ -115,7 +117,8 @@ async def distributed_switch_edit(switch: str, mtu: Mtu):
     return await run("dvs.change", *flags(mtu=mtu), safe(switch))
 
 
-@mcp.tool()
+@worker_tool()
+@sdk()
 def distributed_switch_host(switch_id: str, host_id: str, action: Literal["add", "edit", "remove"], uplinks: list[str] | None = None):
     """Set host membership; an explicit uplinks list supplies the complete physical NIC backing."""
     with session() as si:
@@ -126,7 +129,7 @@ def distributed_switch_host(switch_id: str, host_id: str, action: Literal["add",
             member.backing = vim.dvs.HostMember.PnicBacking(pnicSpec=[
                 vim.dvs.HostMember.PnicSpec(pnicDevice=name(nic)) for nic in uplinks])
         spec = vim.dvs.VmwareDistributedVirtualSwitch.ConfigSpec(configVersion=dvs.config.configVersion, host=[member])
-        WaitForTask(dvs.ReconfigureDvs_Task(spec=spec))
+        wait_task(dvs.ReconfigureDvs_Task(spec=spec))
     return "Updated"
 
 
@@ -142,11 +145,12 @@ async def distributed_portgroup_edit(group: str, vlan: Vlan):
     return await run("dvs.portgroup.change", *flags(vlan=vlan), safe(group))
 
 
-@mcp.tool()
+@worker_tool()
+@sdk()
 def distributed_network_remove(kind: Literal["switch", "portgroup"], object_id: str):
     """Destroy exactly one distributed switch or distributed port group by managed object ID."""
     with session() as si:
         cls = vim.DistributedVirtualSwitch if kind == "switch" else vim.dvs.DistributedVirtualPortgroup
         obj = cls(safe(object_id), si._stub)
-        WaitForTask(obj.Destroy_Task())
+        wait_task(obj.Destroy_Task())
     return "Removed"

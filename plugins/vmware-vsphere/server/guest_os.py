@@ -5,8 +5,10 @@ from mcp.types import ToolAnnotations
 from pyVmomi import vim
 
 from backend import mcp, safe, session
+from sessions import SessionError, sdk
 
 
+@sdk(read=True)
 def _list_guest_ids(host, cluster, query):
     kind, selector, object_type = (
         ("host", host, vim.HostSystem) if host is not None
@@ -17,17 +19,22 @@ def _list_guest_ids(host, cluster, query):
         if selector.startswith("/"):
             placement = si.content.searchIndex.FindByInventoryPath(selector)
             if not isinstance(placement, object_type):
-                raise ValueError(f"No {kind} found at inventory path {selector!r}.")
+                raise SessionError(f"No {kind} found at inventory path {selector!r}.")
         else:
             placement = object_type(selector, si._stub)
 
         identity = {"kind": kind, "id": placement._GetMoId(), "name": placement.name}
-        if host is not None:
-            options = placement.parent.environmentBrowser.QueryConfigOption(host=placement)
-        else:
-            options = placement.environmentBrowser.QueryConfigOption()
+        try:
+            if host is not None:
+                options = placement.parent.environmentBrowser.QueryConfigOption(host=placement)
+            else:
+                options = placement.environmentBrowser.QueryConfigOption()
+        except AttributeError as exc:
+            if exc.obj is vim.SharesInfo.Level and exc.name == "":
+                raise SessionError("Invalid empty vim.SharesInfo.Level in vCenter response.") from None
+            raise
         if options is None:
-            raise ValueError(f"No default VM configuration options for {kind} {identity['name']!r}.")
+            raise SessionError(f"No default VM configuration options for {kind} {identity['name']!r}.")
 
         guests = [
             {"guest_id": guest.id, "display_name": guest.fullName}
@@ -46,5 +53,5 @@ async def vm_guest_ids(host: str | None = None, cluster: str | None = None, filt
     Filter optionally by a case-insensitive substring of the guest ID or display name.
     """
     if (host is None) == (cluster is None):
-        raise ValueError("Specify exactly one host or cluster.")
+        raise SessionError("Specify exactly one host or cluster.")
     return await asyncio.to_thread(_list_guest_ids, host, cluster, filter.casefold())

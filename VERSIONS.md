@@ -1,5 +1,9 @@
 # Version history
 
+## 0.1.3
+
+The MCP server now reuses vCenter sessions across pyVmomi tools, including Guest Operations. Concurrent calls share refreshes, and safe reads retry once after confirmed expiry. If a write loses its response, check the task or target state before retrying. If verification fails after VM creation or a boot order change succeeds, the error identifies the VM and confirms that the task completed. The server also provides a separate lazy REST session for upcoming migrations. Existing CLI operations still require `govc`.
+
 ## 0.1.2
 
 Browse datastore files and directories with optional recursion and extension filtering. Inspect datastore capacity, free space, and per-host mounts, and check which networks are available to an ESXi host.

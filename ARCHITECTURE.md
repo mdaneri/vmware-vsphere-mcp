@@ -1,8 +1,14 @@
 # VMware vSphere plugin architecture
 
-**Version 0.1.2 requires `govc`.** The migration will move vCenter management into the Python MCP server and remove the CLI from installation, runtime, and tests. The [migration tracker](https://github.com/mdaneri/vmware-vsphere-mcp/issues/16) records progress. For current prerequisites, see [Install](README.md#install).
+**Version 0.1.3 requires `govc`.** The migration will move vCenter management into the Python MCP server and remove the CLI from installation, runtime, and tests. The [migration tracker](https://github.com/mdaneri/vmware-vsphere-mcp/issues/16) records progress. For current prerequisites, see [Install](README.md#install).
 
-## How 0.1.2 works
+## Current session management
+
+The [session manager](plugins/vmware-vsphere/server/sessions.py) serves all existing pyVmomi tools. SOAP and REST authenticate independently on first use. After 15 minutes of inactivity the next request replaces the idle client. The manager checks approved certificates before reuse and retires clients when connection settings change. Each task wait polls its own task. Shutdown stops polling and drains workers before logout.
+
+The launcher supplies the datacenter, CA settings and 1Password environment at startup. Restart the server to pick up changes to launcher inputs. Reconfiguring a local profile replaces the profile file and refreshes the keyring lookup on the next call.
+
+## How 0.1.2 worked
 
 Codex starts the [Node.js launcher](plugins/vmware-vsphere/server/launch.cjs), which applies the local profile and starts the [Python MCP server](plugins/vmware-vsphere/server/main.py) through `uv`. The server exposes 52 tools over stdio.
 

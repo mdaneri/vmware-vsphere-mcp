@@ -6,16 +6,16 @@ from typing import Annotated
 
 from mcp.types import ToolAnnotations
 from pydantic import Field
-from pyVim.task import WaitForTask
 from pyVmomi import vim, vmodl
 
-from backend import mcp, session
+from backend import mcp, session, worker_tool
+from sessions import SessionError, sdk, wait_task
 
 
 def relative_folder(folder):
     if (folder.startswith(("/", "[")) or re.match(r"^[A-Za-z]:", folder)
             or any(char in folder for char in "\\\x00\r\n") or ".." in folder.split("/")):
-        raise ValueError("Use a datastore-relative folder with forward slashes, such as images/linux.")
+        raise SessionError("Use a datastore-relative folder with forward slashes, such as images/linux.")
     normalized = posixpath.normpath(folder)
     return "" if normalized == "." else normalized
 
@@ -27,7 +27,7 @@ def resolve_datastore(si, selector):
             return datastore
     elif re.fullmatch(r"[A-Za-z0-9_-]+", selector):
         return vim.Datastore(selector, si._stub)
-    raise ValueError("Select an existing datastore by its absolute inventory path or Datastore ID from inventory.")
+    raise SessionError("Select an existing datastore by its absolute inventory path or Datastore ID from inventory.")
 
 
 def describe_datastore(datastore):
@@ -52,7 +52,8 @@ def describe_datastore(datastore):
     }
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+@worker_tool(annotations=ToolAnnotations(readOnlyHint=True))
+@sdk(read=True)
 def datastore_info(datastore: str) -> dict:
     """Read capacity, free space and accessibility, including mount and access mode per host.
 
@@ -74,13 +75,13 @@ def browse(si, datastore, name, folder, recursive, extension):
     browser = datastore.browser
     search = browser.SearchDatastoreSubFolders_Task if recursive else browser.SearchDatastore_Task
     task = search(datastorePath=datastore_path, searchSpec=spec)
-    WaitForTask(task, si=si)
+    wait_task(task)
     result = task.info.result
     folders = (result or []) if recursive else [result]
     entries = []
     for found in folders:
         if found.datastore is not None and found.datastore != datastore:
-            raise ValueError("vCenter returned results for a different datastore.")
+            raise SessionError("vCenter returned results for a different datastore.")
         parent = found.folderPath or datastore_path
         if parent.startswith(prefix):
             parent = parent.removeprefix(prefix).removeprefix(" ")
@@ -97,6 +98,7 @@ def browse(si, datastore, name, folder, recursive, extension):
     return sorted(entries, key=lambda entry: entry["path"])
 
 
+@sdk(read=True)
 def search_datastores(datastores, folder, recursive, extension):
     results = []
     with session() as si:
@@ -106,11 +108,11 @@ def search_datastores(datastores, folder, recursive, extension):
                 datastore = resolve_datastore(si, selector)
                 name = datastore.name
                 entries = browse(si, datastore, name, folder, recursive, extension)
-            except (vmodl.MethodFault, ValueError) as exc:
+            except vim.fault.NotAuthenticated:
+                raise
+            except (vmodl.MethodFault, SessionError) as exc:
                 if isinstance(exc, vmodl.MethodFault):
                     error = type(exc).__name__.rsplit(".", 1)[-1]
-                    if exc.msg:
-                        error += f": {exc.msg}"
                 else:
                     error = str(exc)
                 results.append({"selector": selector, "datastore": name, "status": "error", "error": error})
@@ -136,7 +138,7 @@ async def datastore_list(
     if extension is not None:
         extension = extension.strip().removeprefix(".").casefold()
         if not extension or any(char in extension for char in "/\\*?[]\x00\r\n"):
-            raise ValueError("Supply a file extension such as .iso.")
+            raise SessionError("Supply a file extension such as .iso.")
         extension = "." + extension
 
     results = await asyncio.to_thread(search_datastores, datastores, folder, recursive, extension)

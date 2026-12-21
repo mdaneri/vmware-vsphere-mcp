@@ -11,7 +11,8 @@ from pydantic import Field
 from pyVmomi import vim, vmodl
 
 import guest_credentials
-from backend import endpoint, mcp, session
+from backend import endpoint, session, worker_tool
+from sessions import sdk, SessionError
 from guest_transfer import GuestError, chunks, local_path, receive, transfer, upload_source
 
 VmId = Annotated[str, Field(pattern=f"^{guest_credentials.VM_ID_PATTERN}$")]
@@ -26,7 +27,7 @@ READ_ONLY = ToolAnnotations(readOnlyHint=True)
 def sdk_errors():
     try:
         yield
-    except GuestError:
+    except (SessionError, vim.fault.NotAuthenticated):
         raise
     except vim.fault.InvalidGuestLogin:
         raise GuestError("The guest rejected the credentials for this reference.") from None
@@ -51,8 +52,6 @@ def sdk_errors():
     except vmodl.MethodFault as exc:
         # Fault messages may contain guest data. Use only the SDK fault type.
         raise GuestError(f"vSphere rejected the guest operation ({type(exc).__name__}).") from None
-    except Exception:
-        raise GuestError("Guest Operations could not communicate with vSphere. Check the connection and certificate.") from None
 
 
 def properties(si, obj, *paths):
@@ -118,7 +117,8 @@ def host_certificate(si, vm):
     return properties(si, host, "config.certificate").get("config.certificate") if host else None
 
 
-@mcp.tool(annotations=READ_ONLY)
+@worker_tool(annotations=READ_ONLY)
+@sdk(read=True)
 def guest_status(vm_id: VmId, credential_ref: Reference | None = None):
     """Check VMware Tools Guest Operations readiness. Supply an approved reference to also check guest authentication."""
     with sdk_errors(), session() as si:
@@ -139,7 +139,8 @@ def guest_status(vm_id: VmId, credential_ref: Reference | None = None):
         return state
 
 
-@mcp.tool(annotations=READ_ONLY)
+@worker_tool(annotations=READ_ONLY)
+@sdk(read=True)
 def guest_file_list(vm_id: VmId, credential_ref: Reference, path: str,
                     offset: Offset = 0, limit: PageSize = 100):
     """List one absolute guest path. Pass next_offset to continue a directory listing."""
@@ -151,7 +152,8 @@ def guest_file_list(vm_id: VmId, credential_ref: Reference, path: str,
                 "next_offset": offset + len(entries) if page.remaining and entries else None}
 
 
-@mcp.tool()
+@worker_tool()
+@sdk()
 def guest_file_upload(vm_id: VmId, credential_ref: Reference, source: str, destination: str,
                       overwrite: bool = False):
     """Upload one file from an absolute path on the MCP host to an absolute guest path."""
@@ -165,7 +167,8 @@ def guest_file_upload(vm_id: VmId, credential_ref: Reference, source: str, desti
                 return {"vm_id": vm_id, "size_bytes": size}
 
 
-@mcp.tool()
+@worker_tool()
+@sdk()
 def guest_file_download(vm_id: VmId, credential_ref: Reference, source: str, destination: str,
                         overwrite: bool = False):
     """Download one guest file to an absolute path on the MCP host. Existing files are kept unless overwrite is selected."""
@@ -181,7 +184,8 @@ def guest_file_download(vm_id: VmId, credential_ref: Reference, source: str, des
         return {"vm_id": vm_id, "size_bytes": info.size}
 
 
-@mcp.tool(annotations=READ_ONLY)
+@worker_tool(annotations=READ_ONLY)
+@sdk(read=True)
 def guest_process_list(vm_id: VmId, credential_ref: Reference, pid: Pid | None = None):
     """List guest processes or check a single PID. Exit status is available briefly for programs started through Guest Operations."""
     with operation(vm_id, credential_ref, "processManager") as (_, vm, manager, auth, _):
@@ -192,7 +196,8 @@ def guest_process_list(vm_id: VmId, credential_ref: Reference, pid: Pid | None =
         } for row in rows]}
 
 
-@mcp.tool()
+@worker_tool()
+@sdk()
 def guest_process_start(vm_id: VmId, credential_ref: Reference, program: str, arguments: list[str],
                         working_directory: str | None = None):
     """Start one absolute guest program with an argument array. Use guest_process_list with the returned PID to check its exit status."""
@@ -215,7 +220,8 @@ def guest_process_start(vm_id: VmId, credential_ref: Reference, program: str, ar
         return {"vm_id": vm_id, "pid": pid}
 
 
-@mcp.tool()
+@worker_tool()
+@sdk()
 def guest_process_stop(vm_id: VmId, credential_ref: Reference, pid: Pid):
     """Terminate one explicitly selected guest PID."""
     with operation(vm_id, credential_ref, "processManager") as (_, vm, manager, auth, _):

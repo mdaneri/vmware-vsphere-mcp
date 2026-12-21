@@ -5,10 +5,10 @@ import re
 from typing import Literal
 
 from mcp.types import ToolAnnotations
-from pyVim.task import WaitForTask
 from pyVmomi import vim, vmodl
 
 from backend import mcp, safe, session
+from sessions import SessionError, execute, verify_write, wait_task
 
 BootOptions = vim.vm.BootOptions
 DEVICE_TYPES = (
@@ -27,7 +27,7 @@ def resolve_vm(si, selector):
     vm_id = selector.removeprefix("VirtualMachine:")
     if re.fullmatch(r"vm-[0-9]+", vm_id):
         return vim.VirtualMachine(vm_id, si._stub)
-    raise ValueError("Select an existing VM by its absolute inventory path or VirtualMachine ID from inventory.")
+    raise SessionError("Select an existing VM by its absolute inventory path or VirtualMachine ID from inventory.")
 
 
 def vm_state(si, vm):
@@ -37,14 +37,14 @@ def vm_state(si, vm):
         propSet=[collector.PropertySpec(type=vim.VirtualMachine, pathSet=["config", "runtime.powerState"])],
     )])
     if not results:
-        raise ValueError("The selected VM is unavailable.")
+        raise SessionError("The selected VM is unavailable.")
     for missing in results[0].missingSet:
         raise missing.fault.fault
     properties = {property.name: property.val for property in results[0].propSet}
     config = properties.get("config")
     power_state = properties.get("runtime.powerState")
     if config is None or config.hardware is None or power_state is None:
-        raise ValueError("The selected VM's hardware configuration or power state is unavailable.")
+        raise SessionError("The selected VM's hardware configuration or power state is unavailable.")
     return config, power_state
 
 
@@ -81,40 +81,41 @@ def configured_order(options):
 
 
 def boot_order(vm_selector, order=None):
-    try:
-        with session() as si:
-            vm = resolve_vm(si, vm_selector)
-            config, power_state = vm_state(si, vm)
-            devices = boot_devices(config)
-            if order is not None:
-                if power_state != vim.VirtualMachine.PowerState.poweredOff:
-                    raise ValueError(f"Boot order changes require a powered-off VM. Current state: {power_state}. "
-                                     "Use vm_power separately on the selected VM.")
-                if config.template:
-                    raise ValueError("Select a VM that is not a template to change its boot order.")
-                for selector in order:
-                    if selector not in devices:
-                        raise ValueError(f"Boot device {selector!r} is unavailable or unsupported on the selected VM. "
-                                         "Read vm_boot_order for available device selectors.")
+    return execute(lambda: _boot_order(vm_selector, order), read=order is None)
 
-                options = copy(config.bootOptions) if config.bootOptions else BootOptions()
-                # govmomi uses this concrete base entry to clear the override on vCenter.
-                options.bootOrder = [devices[selector][0] for selector in order] or [BootOptions.BootableDevice()]
-                spec = vim.vm.ConfigSpec(changeVersion=config.changeVersion, bootOptions=options)
-                WaitForTask(vm.ReconfigVM_Task(spec=spec), si=si)
+
+def _boot_order(vm_selector, order):
+    with session() as si:
+        vm = resolve_vm(si, vm_selector)
+        config, power_state = vm_state(si, vm)
+        devices = boot_devices(config)
+        if order is not None:
+            if power_state != vim.VirtualMachine.PowerState.poweredOff:
+                raise SessionError(f"Boot order changes require a powered-off VM. Current state: {power_state}. "
+                                 "Use vm_power separately on the selected VM.")
+            if config.template:
+                raise SessionError("Select a VM that is not a template to change its boot order.")
+            for selector in order:
+                if selector not in devices:
+                    raise SessionError(f"Boot device {selector!r} is unavailable or unsupported on the selected VM. "
+                                     "Read vm_boot_order for available device selectors.")
+
+            options = copy(config.bootOptions) if config.bootOptions else BootOptions()
+            # govmomi uses this concrete base entry to clear the override on vCenter.
+            options.bootOrder = [devices[selector][0] for selector in order] or [BootOptions.BootableDevice()]
+            spec = vim.vm.ConfigSpec(changeVersion=config.changeVersion, bootOptions=options)
+            wait_task(vm.ReconfigVM_Task(spec=spec))
+            with verify_write("Boot order change", vm._GetMoId()):
                 config, power_state = vm_state(si, vm)
                 devices = boot_devices(config)
 
-            actual_order = configured_order(config.bootOptions)
-            if order is not None and actual_order != order:
-                raise ValueError(f"vCenter reported boot order {actual_order!r} after the change, expected {order!r}.")
-            return {"vm_id": vm._GetMoId(), "power_state": power_state, "uses_default": not actual_order,
-                    "boot_order": actual_order,
-                    "available_devices": [{"selector": selector, "label": label}
-                                          for selector, (_, label) in devices.items()]}
-    except vmodl.MethodFault as exc:
-        fault = type(exc).__name__.rsplit(".", 1)[-1]
-        raise ValueError(f"vCenter {fault}: {exc.msg}" if exc.msg else f"vCenter {fault}") from exc
+        actual_order = configured_order(config.bootOptions)
+        if order is not None and actual_order != order:
+            raise SessionError(f"vCenter reported boot order {actual_order!r} after the change, expected {order!r}.")
+        return {"vm_id": vm._GetMoId(), "power_state": power_state, "uses_default": not actual_order,
+                "boot_order": actual_order,
+                "available_devices": [{"selector": selector, "label": label}
+                                      for selector, (_, label) in devices.items()]}
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -136,9 +137,9 @@ async def vm_boot_order_change(vm: str, action: Literal["set", "reset"], order: 
     For reset, omit order. Use vm_power separately for power operations.
     """
     if action == "reset" and order is not None:
-        raise ValueError("Omit order to reset to the default.")
+        raise SessionError("Omit order to reset to the default.")
     if action == "set" and not order:
-        raise ValueError("Provide a nonempty order to set the boot devices. Use reset to restore the default.")
+        raise SessionError("Provide a nonempty order to set the boot devices. Use reset to restore the default.")
     if order and len(set(order)) != len(order):
-        raise ValueError("Each boot device may appear only once in order.")
+        raise SessionError("Each boot device may appear only once in order.")
     return await asyncio.to_thread(boot_order, safe(vm), order or [])

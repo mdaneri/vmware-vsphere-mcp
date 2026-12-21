@@ -33,14 +33,19 @@ def inspect(url):
     return details, ssl.DER_cert_to_PEM_cert(der)
 
 
-def ca_file(url):
+def trust_material(url):
     pin = pin_file(url)
     if pin.is_file():
         details, pem = inspect(url)
         if pem != pin.read_text(encoding="ascii"):
             raise ValueError(f"Certificate changed for {url.hostname}. Review {details['sha256']} with certificate_review.")
-        return str(pin)
-    return os.getenv("GOVC_TLS_CA_CERTS") or None
+        return str(pin), pem
+    ca = os.getenv("GOVC_TLS_CA_CERTS") or None
+    return ca, Path(ca).read_text("ascii") if ca else None
+
+
+def ca_file(url):
+    return trust_material(url)[0]
 
 
 def save_approved(url, fingerprint):

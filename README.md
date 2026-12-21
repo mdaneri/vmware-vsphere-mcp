@@ -110,9 +110,12 @@ The simulator test starts its own TLS-enabled vcsim, exercises approval and reje
 
 Console screenshot tests verify powered-off and missing VM errors against vcsim. MCP fixtures cover successful image transport and permission failures because vcsim does not serve console images.
 
+The networking checks compare standard networking before and after cleanup and read back distributed uplinks and VLANs. vcsim 0.56.2 lacks `UpdatePortGroup` and accepts distributed MTU edits without applying them. Use a disposable live lab to verify standard port group edits, effective switch MTUs, distributed host membership and physical NIC changes. Use only spare NICs isolated from management traffic. The earlier live results predate this networking migration.
+
 ```powershell
 uv run --locked --project plugins/vmware-vsphere/server python tests/simulator.py --govc C:/tools/govc.exe --vcsim C:/tools/vcsim.exe
 uv run --locked --project plugins/vmware-vsphere/server python tests/guest_operations.py
+uv run --locked --project plugins/vmware-vsphere/server python tests/network_checks.py
 ```
 
 The opt-in live test creates uniquely named VMs, a folder, isolated switches, port groups and a library. It deletes test resources in reverse dependency order. Select the test host with GOVC_HOST and use `tests/lab.py --help` for placement arguments. Provide `--guest-ova` with an Ubuntu cloud appliance to verify VMware Tools power controls, snapshot recovery and guest traffic on both switch types. Provide `--transfer-directory` to exercise a network share. Run this test against an authorized disposable placement.

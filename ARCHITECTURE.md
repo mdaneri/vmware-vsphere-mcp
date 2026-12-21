@@ -1,12 +1,14 @@
 # VMware vSphere plugin architecture
 
-**Version 0.1.3 requires `govc`.** The migration will move vCenter management into the Python MCP server and remove the CLI from installation, runtime, and tests. The [migration tracker](https://github.com/mdaneri/vmware-vsphere-mcp/issues/16) records progress. For current prerequisites, see [Install](README.md#install).
+**Version 0.1.4 requires `govc`.** The migration will move vCenter management into the Python MCP server and remove the CLI from installation, runtime, and tests. The [migration tracker](https://github.com/mdaneri/vmware-vsphere-mcp/issues/16) records progress. For current prerequisites, see [Install](README.md#install).
 
 ## Current session management
 
 The [session manager](plugins/vmware-vsphere/server/sessions.py) serves all existing pyVmomi tools. SOAP and REST authenticate independently on first use. After 15 minutes of inactivity the next request replaces the idle client. The manager checks approved certificates before reuse and retires clients when connection settings change. Each task wait polls its own task. Shutdown stops polling and drains workers before logout.
 
 The launcher supplies the datacenter, CA settings and 1Password environment at startup. Restart the server to pick up changes to launcher inputs. Reconfiguring a local profile replaces the profile file and refreshes the keyring lookup on the next call.
+
+OVA inspection reads the local descriptor without extracting archive paths. Import and export use the shared SOAP session for OVF specifications and HTTP NFC leases. A worker streams payloads over HTTPS using the certificate or thumbprint supplied by the lease. A separate heartbeat keeps the lease active during blocking I/O. Cancellation waits for lease cleanup, and an uncertain outcome requires checking vCenter before retrying.
 
 ## How 0.1.2 worked
 

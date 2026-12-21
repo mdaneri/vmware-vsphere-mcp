@@ -22,6 +22,8 @@ jobs:
         run: uv run --locked --project plugins/vmware-vsphere/server python tests/session_lifecycle.py
       - name: Verify Guest Operations with SDK and loopback HTTPS fixtures
         run: uv run --locked --project plugins/vmware-vsphere/server python tests/guest_operations.py
+      - name: Verify native OVA transfers with loopback HTTPS
+        run: uv run --locked --project plugins/vmware-vsphere/server python tests/ova_transfers.py
       - name: Install govc and vcsim
         run: python tests/install_simulator.py .ci-tools
       - name: Exercise MCP tools against disposable vCenter simulator

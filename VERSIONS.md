@@ -1,5 +1,9 @@
 # Version history
 
+## 0.1.4
+
+OVA inspection, import and export now run in Python without calling `govc`. Inspect network and property mappings locally, import over certificate-pinned HTTPS, and export powered-off VMs to descriptor-first archives with SHA-256 manifests. Cancellation waits for the transfer worker to settle and reports uncertain lease outcomes. Other tool families still require `govc`.
+
 ## 0.1.3
 
 The MCP server now reuses vCenter sessions across pyVmomi tools, including Guest Operations. Concurrent calls share refreshes, and safe reads retry once after confirmed expiry. If a write loses its response, check the task or target state before retrying. If verification fails after VM creation or a boot order change succeeds, the error identifies the VM and confirms that the task completed. The server also provides a separate lazy REST session for upcoming migrations. Existing CLI operations still require `govc`.

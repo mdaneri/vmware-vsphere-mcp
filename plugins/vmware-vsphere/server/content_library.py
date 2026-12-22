@@ -2,7 +2,6 @@
 import asyncio
 import tarfile
 import time
-from pathlib import Path
 from threading import Event, Lock
 from urllib.parse import quote
 from uuid import uuid4
@@ -13,24 +12,7 @@ import backend
 from backend import name
 from sessions import SessionError, UnknownWrite, execute, sdk, current_config
 
-# Keep this branch usable before the shared inventory resolver (#18) lands.
-if Path(__file__).with_name("inventory.py").is_file():
-    from inventory import resolve as shared_resolve
-
-    def resolve_inventory(si, selector, cls):
-        return shared_resolve(si.content, selector, cls)
-
-else:
-    from vm_creation import inventory_objects, select, vm_folder
-
-    def resolve_inventory(si, selector, cls):
-        if cls == vim.Folder:
-            return vm_folder(si, selector)[0]
-        root = si.content.rootFolder
-        dc = current_config().datacenter
-        if dc and cls != vim.Datacenter:
-            root = resolve_inventory(si, dc, vim.Datacenter)
-        return select(si, selector, inventory_objects(si, root, cls), cls.__name__)
+from inventory import resolve as resolve_inventory
 
 LIB = "/content/library"
 ITEM = LIB + "/item"
@@ -63,7 +45,6 @@ def request(method, route, identifier=None, *, action=None, body=None, suffix=""
                 if action == "deploy":
                     spec = dict(body["deployment_spec"])
                     spec["network_mappings"] = [dict(key=k, value=v) for k, v in spec["network_mappings"].items()]
-                    spec["accept_all_EULA"] = spec.pop("accept_all_eula")
                     data = dict(body, deployment_spec=spec)
             else:
                 path = "/api" + route + ("/" + key if key else "") + suffix
@@ -129,7 +110,7 @@ def list_path(path):
 def inventory(operation):
     with backend.session() as si:
         def lookup(kind, selector):
-            return resolve_inventory(si, selector, kind)
+            return resolve_inventory(si.content, selector, kind)
         return operation(si, lookup)
 
 
@@ -230,7 +211,7 @@ def deploy(stop, path, label, datastore, pool, folder, networks, properties):
     item = resolve(labels[1], resolve(labels[0]))
     target, store, mappings = placement(datastore, pool, folder, networks)
     spec = {"name": name(label), "default_datastore_id": store, "network_mappings": mappings,
-            "accept_all_eula": True}
+            "accept_all_EULA": True}
     if properties:
         spec["additional_parameters"] = [{
             "@class": "com.vmware.vcenter.ovf.property_params", "type": "PropertyParams",
@@ -301,7 +282,9 @@ def update(stop, item, archive):
             raise SessionError("Upload session interrupted. Partial item removed.") from None
         raise
     try:
-        for member in archive:
+        # The update session needs the manifest before the OVF descriptor.
+        # Seek between tar entries without buffering disk payloads.
+        for member in sorted(archive, key=lambda m: not m.name.lower().endswith(".mf")):
             check(stop)
             if member.isdir():
                 continue
@@ -322,7 +305,7 @@ def update(stop, item, archive):
 
 
 def upload(stop, library, item, source):
-    with tarfile.open(source, "r|") as archive:
+    with tarfile.open(source, "r:") as archive:
         first = archive.next()
         if not first or not first.isfile() or not first.name.lower().endswith(".ovf"):
             raise SessionError("Expected an OVA starting with an OVF descriptor.")

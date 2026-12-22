@@ -42,7 +42,7 @@ class Library(unittest.IsolatedAsyncioTestCase):
         self.resume = threading.Event()
         self.ova = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test.ova"
         with tarfile.open(self.ova, "w") as archive:
-            for filename, size in [("example.ovf", 100), ("disk.vmdk", 2**20 + 12)]:
+            for filename, size in [("example.ovf", 100), ("example.mf", 90), ("disk.vmdk", 2**20 + 12)]:
                 member = tarfile.TarInfo(filename)
                 member.size = size
                 archive.addfile(member, io.BytesIO(b"x" * size))
@@ -133,6 +133,8 @@ class Library(unittest.IsolatedAsyncioTestCase):
         result = await self.finish(await self.upload())
         self.assertEqual(result["state"], "completed", result)
         self.assertEqual(self.state, "DONE")
+        self.assertEqual([d["name"] for _, p, d in self.calls if p == UPDATE + "/S/file"],
+                         ["example.mf", "example.ovf", "disk.vmdk"])
         self.assertEqual(await transfers.library_list("Test Library/"), "/Test Library/Image")
         self.assertEqual(await transfers.library_list("/Test Library/Image"), "/Test Library/Image/example.ovf")
         self.assertEqual(self.logins, 1)
@@ -206,6 +208,7 @@ class Library(unittest.IsolatedAsyncioTestCase):
         data = self.calls[-1][2]
         self.assertEqual(data["target"], {"folder_id": "group-1", "resource_pool_id": "resgroup-2"})
         spec = data["deployment_spec"]
+        self.assertTrue(spec["accept_all_EULA"])
         self.assertEqual(spec["network_mappings"], {"LAN": "network-4"})
         self.assertEqual(spec["default_datastore_id"], "ds-3")
         self.assertEqual(spec["additional_parameters"][0]["properties"], [{"id": "key", "value": "value"}])

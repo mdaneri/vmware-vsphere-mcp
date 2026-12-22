@@ -38,7 +38,7 @@ jobs:
         run: |
           suffix=""
           if [[ "$RUNNER_OS" == "Windows" ]]; then suffix=".exe"; fi
-          uv run --locked --project plugins/vmware-vsphere/server python tests/simulator.py --vcsim "$PWD/.ci-tools/vcsim$suffix"
+          uv run --locked --project plugins/vmware-vsphere/server python tests/simulator.py --vcsim ".ci-tools/vcsim$suffix"
       - name: Install Linux Secret Service
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y gnome-keyring dbus

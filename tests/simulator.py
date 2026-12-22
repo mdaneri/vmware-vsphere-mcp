@@ -454,6 +454,11 @@ def main():
     parser.add_argument("--vcsim", required=True)
     parser.add_argument("--server", type=Path, help="Override the normal plugin manifest entry point.")
     args = parser.parse_args()
+    # Popen changes into the disposable directory before exec on POSIX.
+    executable = shutil.which(args.vcsim)
+    if not executable:
+        parser.error("Cannot locate the vcsim executable")
+    simulator = Path(executable).resolve()
     exercise_placement_fixtures(ROOT / "server")
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
@@ -466,7 +471,7 @@ def main():
         env.update(GOVC_URL="https://" + address + "/sdk", GOVC_USERNAME="user", GOVC_PASSWORD="pass",
                    VSPHERE_CONFIG_DIR=str(directory/"profile"), GOVC_DATACENTER="DC0")
         subprocess.run([sys.executable, str(Path(__file__).with_name("iso_placement.py"))], env=env, check=True)
-        with subprocess.Popen([args.vcsim, "-l", address, "-api-version", "9.0.0.0", "-ds", "2", "-tlscert", str(directory/"cert.pem"),
+        with subprocess.Popen([str(simulator), "-l", address, "-api-version", "9.0.0.0", "-ds", "2", "-tlscert", str(directory/"cert.pem"),
                                "-tlskey", str(directory/"key.pem")], cwd=directory,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as sim:
             try:

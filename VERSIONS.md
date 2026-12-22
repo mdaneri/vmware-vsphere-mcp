@@ -1,5 +1,9 @@
 # Version history
 
+## 0.1.11
+
+- Console screenshots now report the VM console privilege to check when vCenter returns HTTP 401 while the SOAP session is still active. Expired sessions still refresh once.
+
 ## 0.1.10
 
 - Removed the govc executable dependency from installation, runtime, lab fixtures and CI. Existing connection variables continue to work.

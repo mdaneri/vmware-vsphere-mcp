@@ -112,7 +112,16 @@ def capture(path, deadline):
                 raise SessionError("The selected VM is inaccessible or disconnected.")
             if state.get("runtime.powerState") != "poweredOn":
                 raise SessionError("The selected VM must be powered on to capture its console.")
-            return download(si._stub, vm._moId, deadline)
+            try:
+                return download(si._stub, vm._moId, deadline)
+            except Expired:
+                # /screen also returns 401 for a valid session without console access.
+                deadline.remaining()
+                if content.sessionManager.currentSession is None:
+                    raise
+                raise SessionError(
+                    "vCenter denied console capture. Check VirtualMachine.Interact.ConsoleInteract on this VM."
+                ) from None
         except vim.fault.NotAuthenticated:
             raise
         except vim.fault.NoPermission:

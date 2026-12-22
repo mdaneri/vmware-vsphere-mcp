@@ -102,6 +102,12 @@ async def exercise_console_capture():
                 response.read1.side_effect = None
                 login.assert_called_once()
                 response.status = 401
+                requests = conn.request.call_count
+                si.content.sessionManager.currentSession = vim.UserSession()
+                await failure("VirtualMachine.Interact.ConsoleInteract")
+                assert conn.request.call_count == requests + 1
+                login.assert_called_once()
+                si.content.sessionManager.currentSession = None
                 await failure("expired again")
                 assert login.call_count == 2
                 response.status = 200

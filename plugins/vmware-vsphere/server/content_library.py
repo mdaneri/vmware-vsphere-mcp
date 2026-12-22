@@ -2,7 +2,7 @@
 import asyncio
 import tarfile
 import time
-from threading import Event, Lock
+from threading import Lock
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -317,13 +317,5 @@ def upload(stop, library, item, source):
         return new_item(stop, library, item, submit)
 
 
-async def job(operation, *args):
-    stop = Event()
-    worker = asyncio.create_task(asyncio.to_thread(run, operation, stop, *args))
-    while True:
-        try:
-            return await asyncio.shield(worker)
-        except asyncio.CancelledError:
-            stop.set()
-            if worker.done():
-                return worker.result()
+def transfer(stop, operation, *args):
+    return run(operation, stop, *args)

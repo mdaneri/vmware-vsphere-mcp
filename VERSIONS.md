@@ -1,5 +1,9 @@
 # Version history
 
+## 0.1.7
+
+VM creation, reconfiguration, power actions, full clones, deletion, snapshots, disks and adapters now use the shared pyVmomi session. Disk detachment keeps the backing file. Guest shutdown and restart only request the action through VMware Tools. If task status is lost, check the reported task ID before retrying. Other tool families still require `govc`.
+
 ## 0.1.6
 
 `vm_console_screenshot` now retrieves and validates a single PNG in memory using the shared vCenter session. Console capture no longer launches `govc`. Other operations still require it.

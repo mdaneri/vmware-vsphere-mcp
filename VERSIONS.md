@@ -1,8 +1,12 @@
 # Version history
 
-## 0.1.6
+## 0.1.7
 
 Host network inspection and standard and distributed switch and port group management now use shared pyVmomi sessions. Networking commands select objects within the configured datacenter and report conflicting distributed configuration changes without replaying writes. Other tool families still require `govc`.
+
+## 0.1.6
+
+`vm_console_screenshot` now retrieves and validates a single PNG in memory using the shared vCenter session. Console capture no longer launches `govc`. Other operations still require it.
 
 ## 0.1.5
 

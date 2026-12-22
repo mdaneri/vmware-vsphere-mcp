@@ -1,5 +1,5 @@
 [project]
 name = "vmware-vsphere-mcp"
-version = "0.1.6"
+version = "0.1.7"
 requires-python = ">=3.11,<3.15"
-dependencies = ["mcp>=1.25,<2", "pyvmomi>=9,<10", "keyring>=25,<26", "cryptography>=44", "defusedxml>=0.7.1"]
+dependencies = ["mcp>=1.25,<2", "pyvmomi>=9,<10", "keyring>=25,<26", "cryptography>=44", "pillow>=12", "defusedxml>=0.7.1"]

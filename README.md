@@ -50,7 +50,7 @@ For a trusted private CA, set GOVC_TLS_CA_CERTS or the profile's caFile to an ab
 | Networking | Add, move, connect, disconnect and remove VM adapters. Create, change and remove standard switches, distributed switches and port groups. Configure VLANs, host membership and uplinks. An explicit uplink list replaces the host's complete backing. |
 | OVA | Inspect a descriptor, import with placement and network mappings, or export a powered-off VM to a new OVA. Supply an absolute local or share path accessible to the MCP process. Export staging needs space for the OVF package and its OVA. |
 | Content Library | List libraries and items, upload an OVA, capture a VM as an OVF item, and deploy a library item with datastore, pool, folder and network mappings. |
-| Transfers | Poll job_status using the returned ID. job_cancel stops the local worker. Check vCenter tasks and target objects before retrying interrupted work. Job handles last for the current server session. |
+| Transfers | Poll job_status using the returned ID. For OVA jobs, job_cancel waits for the worker to finish or abort its lease. A job may complete if cancellation arrives too late. Check vCenter tasks and target objects before retrying interrupted work. Job handles last for the current server session. |
 
 Use a vCenter account with permission for the requested operation and placement. Guest operations require responsive VMware Tools. For physical uplink changes, identify the intended NIC and review existing backing first.
 
@@ -106,6 +106,8 @@ Program arguments are encoded for POSIX shells or Windows executables using stan
 
 GitHub Actions runs the simulator and a native credential-store round trip on Windows, macOS and Linux. CI uses disposable credentials and an isolated simulator, and requires no lab secrets. Live verification on vCenter 9.1.1.0 build 25712839 covered inventory, VM creation and power, hardware changes, snapshots, full clones, standard and distributed switching, OVA file export and reimport, and both upload and VM capture followed by Content Library deployment.
 
+The OVA test uses pyVmomi fixtures and loopback HTTPS for disk export and reimport. The simulator lacks `ExportVm`, so its import test uses a local descriptor.
+
 The simulator test starts its own TLS-enabled vcsim, exercises approval and rejection over MCP, and checks VM, network, OVA import and library workflows. It verifies Guest Operations readiness for VMs without VMware Tools. SDK and loopback HTTPS fixtures cover guest authentication, file transfers and process operations because the simulator fixture has no guest OS.
 
 Console screenshot tests verify powered-off and missing VM errors against vcsim. MCP fixtures cover successful image transport and permission failures because vcsim does not serve console images.
@@ -113,6 +115,7 @@ Console screenshot tests verify powered-off and missing VM errors against vcsim.
 The networking checks compare standard networking before and after cleanup and read back distributed uplinks and VLANs. vcsim 0.56.2 lacks `UpdatePortGroup` and accepts distributed MTU edits without applying them. On vCenter 9.1.1 build 25712839, live MCP checks verified isolated standard and distributed switch creation, MTU changes, port group VLAN changes, distributed host membership and cleanup with no physical uplinks. Physical NIC changes remain unverified and require spare NICs isolated from management traffic.
 
 ```powershell
+uv run --locked --project plugins/vmware-vsphere/server python tests/ova_transfers.py
 uv run --locked --project plugins/vmware-vsphere/server python tests/simulator.py --govc C:/tools/govc.exe --vcsim C:/tools/vcsim.exe
 uv run --locked --project plugins/vmware-vsphere/server python tests/guest_operations.py
 uv run --locked --project plugins/vmware-vsphere/server python tests/network_checks.py

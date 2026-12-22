@@ -1,8 +1,12 @@
 # Version history
 
-## 0.1.6
+## 0.1.7
 
 Content Library listing, OVA upload, VM capture and deployment now use shared vCenter sessions and the Automation REST API. Interrupted jobs check remote state before reporting their outcome. Check the target before retrying any job with an unknown outcome. Other tool families still require `govc`.
+
+## 0.1.6
+
+`vm_console_screenshot` now retrieves and validates a single PNG in memory using the shared vCenter session. Console capture no longer launches `govc`. Other operations still require it.
 
 ## 0.1.5
 

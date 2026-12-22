@@ -1,5 +1,9 @@
 # Version history
 
+## 0.1.8
+
+Content Library listing, OVA upload, VM capture and deployment now use shared vCenter sessions and the Automation REST API. Interrupted jobs check remote state before reporting their outcome. Check the target before retrying any job with an unknown outcome. Other tool families still require `govc`.
+
 ## 0.1.7
 
 VM creation, reconfiguration, power actions, full clones, deletion, snapshots, disks and adapters now use the shared pyVmomi session. Disk detachment keeps the backing file. Guest shutdown and restart only request the action through VMware Tools. If task status is lost, check the reported task ID before retrying. Other tool families still require `govc`.

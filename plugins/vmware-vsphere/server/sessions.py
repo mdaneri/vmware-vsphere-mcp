@@ -225,7 +225,7 @@ class Sessions:
     def transfer(self):
         """Pin a multi-request transfer and let it reconcile during shutdown."""
         with self.lease("rest"):
-            token = _operation.set(current_config())
+            token = _operation.set(_current.get())
             try:
                 yield
             finally:

@@ -1,6 +1,6 @@
 # VMware vSphere plugin architecture
 
-**Version 0.1.8 requires `govc`.** The migration will move vCenter management into the Python MCP server and remove the CLI from installation, runtime, and tests. The [migration tracker](https://github.com/mdaneri/vmware-vsphere-mcp/issues/16) records progress. For current prerequisites, see [Install](README.md#install).
+Version 0.1.10 uses native Python clients for all 52 MCP tools. Only simulator tests require `vcsim`. Existing connection aliases work without `govc`. See [Install](README.md#install).
 
 ## Current session management
 
@@ -20,7 +20,7 @@ Codex starts the [Node.js launcher](plugins/vmware-vsphere/server/launch.cjs), w
 
 The [backend](plugins/vmware-vsphere/server/backend.py) starts a new process for each `govc` command with session persistence disabled. Tools that use pyVmomi directly open a vCenter session and disconnect when the operation ends. For example, `vm_create` uses the CLI for a blank VM and pyVmomi when attaching an installer ISO. Guest file transfers already use [direct HTTPS](plugins/vmware-vsphere/server/guest_transfer.py) after Guest Operations issues a transfer URL.
 
-## Target architecture
+## Current architecture
 
 The MCP tools keep their public names, inputs, and result semantics. The Python server owns authentication, object selection, task tracking, and error reporting. Each operation uses the API that exposes the required functionality.
 
@@ -54,11 +54,11 @@ For a request such as “which VMs are powered on at this host?”, resolve the 
 
 Keep the existing `job_status` and `job_cancel` interface for long-running transfers. Stream file contents to the validated destination with credentials scoped to that transfer. For OVA operations, report progress and complete or abort the [HTTP NFC lease](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.HttpNfcLease.html). For Content Library uploads, finalize or cancel the [update session](https://developer.broadcom.com/xapis/vsphere-automation-api/latest/content/). After interruption, reconcile remote work before reporting the result or retrying.
 
-## Migration plan
+## Migration history
 
-Start with sessions and inventory. Migrate each remaining tool family independently, then remove the executable and its setup code.
+The [migration tracker](https://github.com/mdaneri/vmware-vsphere-mcp/issues/16) covers the changes below.
 
-| Work | Current path in 0.1.2 | Target | Issue |
+| Work | Current path in 0.1.2 | Current implementation | Issue |
 | --- | --- | --- | --- |
 | Authentication | Per-call SDK sessions and CLI processes | Shared SOAP and REST session lifecycle, including existing SDK tools | [#17](https://github.com/mdaneri/vmware-vsphere-mcp/issues/17) |
 | Inventory and inspection | `about`, `find`, `vm.info`, `device.ls` | pyVmomi object resolution and batched property reads | [#18](https://github.com/mdaneri/vmware-vsphere-mcp/issues/18) |

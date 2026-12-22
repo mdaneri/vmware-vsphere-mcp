@@ -1,5 +1,10 @@
 # Version history
 
+## 0.1.10
+
+- Removed the govc executable dependency from installation, runtime, lab fixtures and CI. Existing connection variables continue to work.
+- Provision only vcsim for simulator tests and check all 52 packaged tool schemas against 0.1.2.
+
 ## 0.1.9
 
 Host network inspection and standard and distributed switch and port group management now use shared pyVmomi sessions. Networking commands select objects within the configured datacenter and report conflicting distributed configuration changes without replaying writes. The simulator setup still uses `govc`.

@@ -16,6 +16,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
+      - name: Check for CLI dependencies
+        run: python tests/native_only.py
       - name: Install locked server dependencies
         run: uv sync --locked --project plugins/vmware-vsphere/server --python 3.13
       - name: Verify network selection and configuration changes
@@ -30,13 +32,13 @@ jobs:
         run: uv run --locked --project plugins/vmware-vsphere/server python tests/guest_operations.py
       - name: Verify native OVA transfers with loopback HTTPS
         run: uv run --locked --project plugins/vmware-vsphere/server python tests/ova_transfers.py
-      - name: Install govc and vcsim
+      - name: Install vcsim
         run: python tests/install_simulator.py .ci-tools
       - name: Exercise MCP tools against disposable vCenter simulator
         run: |
           suffix=""
           if [[ "$RUNNER_OS" == "Windows" ]]; then suffix=".exe"; fi
-          uv run --locked --project plugins/vmware-vsphere/server python tests/simulator.py --govc "$PWD/.ci-tools/govc$suffix" --vcsim "$PWD/.ci-tools/vcsim$suffix"
+          uv run --locked --project plugins/vmware-vsphere/server python tests/simulator.py --vcsim ".ci-tools/vcsim$suffix"
       - name: Install Linux Secret Service
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y gnome-keyring dbus

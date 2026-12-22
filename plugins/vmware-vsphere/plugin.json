@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "vmware-vsphere",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Operate vCenter VMs, standard and distributed networks, OVA transfers and Content Library items.",
   "author": {
     "name": "VMware vSphere plugin contributors"

@@ -112,6 +112,18 @@ class Inventory(unittest.TestCase):
         spec = self.retrieve.call_args.kwargs["specSet"][0]
         self.assertEqual(spec.propSet[0].pathSet, ["config.hardware.device"])
 
+    def test_leaf_inventory_root(self):
+        with patch.object(inventory, "session") as lease:
+            lease.return_value.__enter__.return_value.content = self.content
+            for kind in ("vm", "datastore", "network", "switch"):
+                leaf = inventory.KINDS[kind]("leaf-1")
+                self.content.searchIndex.FindByInventoryPath.return_value = leaf
+                self.retrieve.return_value = Record(objects=[
+                    row(leaf, name="Test leaf", parent=self.content.rootFolder)], token=None)
+                self.assertEqual(inventory.listing(kind, "/Test leaf"), "leaf-1  /Test leaf")
+                self.assertEqual(inventory.listing("host", "/Test leaf"), "Completed")
+        self.content.viewManager.CreateContainerView.assert_not_called()
+
     def test_selectors(self):
         device = vim.vm.device
         self.assertEqual(inventory.device_name(device.VirtualDisk(controllerKey=1000, unitNumber=2)), "disk-1000-2")

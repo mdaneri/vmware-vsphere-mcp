@@ -145,8 +145,10 @@ def listing(kind, root):
         cls = KINDS[kind]
         if kind == "vm" and isinstance(target, vim.HostSystem):
             rows = host_vms(content, target)
-        else:
+        elif isinstance(target, (vim.Folder, vim.Datacenter, vim.ComputeResource, vim.ResourcePool, vim.HostSystem)):
             rows = descendants(content, target, cls, ["name", "parent"])
+        else:
+            rows = {}
         if isinstance(target, cls):
             rows = {**collect(content, [target], cls, ["name", "parent"]), **rows}
         width = max((len(obj._moId) for obj in rows), default=0)

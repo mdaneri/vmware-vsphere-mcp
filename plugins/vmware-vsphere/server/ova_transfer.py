@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from pyVmomi import vim, vmodl
 
 from backend import name, session
-from guest_ops import properties as read_properties
+from inventory import collect, resolve
 from ova_archive import package
 from pack_ova import pack
 from sessions import SessionError, endpoint, sdk
@@ -252,13 +252,9 @@ def export_ova(stop, selector, target):
     with tempfile.TemporaryDirectory(prefix=".vsphere-", dir=target.parent) as tmp:
         root = Path(tmp)
         with session() as si:
-            root_folder = si.content.rootFolder
-            if dc := os.getenv("GOVC_DATACENTER"):
-                centers = inventory_objects(si, root_folder, vim.Datacenter)
-                root_folder = select(si, dc, centers, "datacenter").vmFolder
-            objects = inventory_objects(si, root_folder, vim.VirtualMachine)
-            vm = select(si, selector.removeprefix("VirtualMachine:"), objects, "VM")
-            if read_properties(si, vm, "runtime.powerState").get("runtime.powerState") != "poweredOff":
+            vm = resolve(si.content, selector, vim.VirtualMachine)
+            rows = collect(si.content, [vm], vim.VirtualMachine, ["runtime.powerState"])
+            if rows.get(vm, {}).get("runtime.powerState") != "poweredOff":
                 raise SessionError("Power off the VM before exporting it.")
             check(stop)
             export_files(si, vm, root, stop)

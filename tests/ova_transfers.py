@@ -3,7 +3,6 @@ import asyncio
 import hashlib
 import io
 import json
-import os
 import ssl
 import sys
 import tarfile
@@ -62,7 +61,6 @@ class RoundTrip(unittest.TestCase):
         cls.addClassCleanup(cls.server.shutdown)
 
     def setUp(self):
-        self.enterContext(patch.dict(os.environ, {"GOVC_DATACENTER":""}))
         self.server.payload = DATA
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.path = self.root / "test.ova"
@@ -84,7 +82,8 @@ class RoundTrip(unittest.TestCase):
         self.enterContext(patch.object(ova, "session", return_value=nullcontext(si)))
         self.enterContext(patch.object(ova, "vm_folder", return_value=(object(), Mock())))
         self.enterContext(patch.object(ova, "inventory_objects", return_value=[]))
-        self.power = self.enterContext(patch.object(ova, "read_properties", return_value={"runtime.powerState":"poweredOff"}))
+        self.enterContext(patch.object(ova, "resolve", return_value=self.vm))
+        self.power = self.enterContext(patch.object(ova, "collect", return_value={self.vm: {"runtime.powerState":"poweredOff"}}))
         objects = {"vm": self.vm, "pool": self.pool, "ds": vim.Datastore("ds-1"), "pg": vim.Network("network-1")}
         self.enterContext(patch.object(ova, "select", side_effect=lambda si, key, *_: objects[key]))
         self.enterContext(patch.object(transfers, "run", side_effect=AssertionError("unexpected CLI")))
@@ -155,11 +154,11 @@ class RoundTrip(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [])
 
     def test_power_and_publication_race(self):
-        self.power.return_value = {"runtime.powerState":"poweredOn"}
+        self.power.return_value[self.vm]["runtime.powerState"] = "poweredOn"
         with self.assertRaisesRegex(SessionError, "Power off"):
             self.export()
         self.vm.ExportVm.assert_not_called()
-        self.power.return_value = {"runtime.powerState":"poweredOff"}
+        self.power.return_value[self.vm]["runtime.powerState"] = "poweredOff"
         self.lease.Complete.side_effect = lambda: self.path.write_bytes(b"original")
         with self.assertRaisesRegex(SessionError, "already exists"):
             self.export()

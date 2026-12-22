@@ -74,6 +74,12 @@ def credentials():
         raise SessionError("Could not read the local vCenter profile or credential store.") from None
 
 
+def datacenter():
+    if config := _current.get():
+        return config.datacenter
+    return os.getenv("GOVC_DATACENTER", "")
+
+
 def endpoint():
     if config := _current.get():
         return config.url

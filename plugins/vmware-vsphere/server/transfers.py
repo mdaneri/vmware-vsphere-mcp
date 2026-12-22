@@ -1,13 +1,14 @@
 import asyncio
 import json
-import os
-import sys
 import tempfile
 import time
 from pathlib import Path
+from threading import Event
 from typing import Awaitable, Callable
 from uuid import uuid4
 
+import ova_archive
+import ova_transfer
 from backend import flags, mcp, name, run, safe
 
 jobs = {}
@@ -68,7 +69,7 @@ def ova_path(value: str, existing=True):
 @mcp.tool()
 async def ova_inspect(source: str):
     """Read the OVF deployment specification, including source networks and properties."""
-    return await run("import.spec", str(ova_path(source)), local=True)
+    return await asyncio.to_thread(ova_archive.inspect, ova_path(source))
 
 
 async def deploy(command, source, vm_name, datastore, pool, folder, networks, properties):
@@ -78,9 +79,23 @@ async def deploy(command, source, vm_name, datastore, pool, folder, networks, pr
         path = Path(tmp) / "options.json"
         path.write_text(json.dumps(options), encoding="utf-8")
         placement = flags(ds=datastore, pool=pool, folder=folder)
-        if command == "import.ova":
-            return await run(command, *placement, "-options=" + str(path), "-name=" + name(vm_name), source)
         return await run(command, *placement, "-options=" + str(path), source, name(vm_name))
+
+
+async def native_transfer(operation, *args):
+    # Cancelling an asyncio await cannot stop an SDK call. Keep the job running
+    # until its worker confirms abort or reports the actual completion outcome.
+    stop = Event()
+    worker = asyncio.create_task(asyncio.to_thread(operation, stop, *args))
+    while True:
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            stop.set()
+            if worker.cancelled():
+                raise
+        except ova_transfer.Cancelled:
+            raise asyncio.CancelledError from None
 
 
 @mcp.tool()
@@ -88,7 +103,8 @@ async def ova_import(source: str, vm_name: str, datastore: str, pool: str, folde
                      networks: dict[str,str], properties: dict[str,str] | None = None):
     """Start an OVA import. Map descriptor network names to destination port groups."""
     src = str(ova_path(source))
-    return start("ova_import", lambda: deploy("import.ova", src, vm_name, datastore, pool, folder, networks, properties or {}))
+    return start("ova_import", lambda: native_transfer(
+        ova_transfer.import_ova, src, vm_name, datastore, pool, folder, networks, properties or {}))
 
 
 @mcp.tool()
@@ -98,18 +114,7 @@ async def ova_export(vm: str, destination: str):
     if target.exists() or not target.parent.is_dir():
         raise ValueError("Choose a new file in an existing directory.")
 
-    async def work():
-        with tempfile.TemporaryDirectory(prefix=".vsphere-", dir=target.parent) as tmp:
-            out = Path(tmp)
-            await run("export.ovf", *flags(vm=vm), "-sha=256", "-name=appliance", tmp)
-            await run(str(Path(__file__).with_name("pack_ova.py")), tmp, binary=sys.executable, local=True)
-            archive = out / "transfer.ova"
-            if os.name == "nt":
-                archive.rename(target)
-            else:
-                os.link(archive, target)
-        return str(target)
-    return start("ova_export", work)
+    return start("ova_export", lambda: native_transfer(ova_transfer.export_ova, vm, target))
 
 
 @mcp.tool()

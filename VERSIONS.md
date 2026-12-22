@@ -1,8 +1,12 @@
 # Version history
 
-## 0.1.5
+## 0.1.6
 
 `vm_console_screenshot` now retrieves and validates a single PNG in memory using the shared vCenter session. Console capture no longer launches `govc`. Other operations still require it.
+
+## 0.1.5
+
+OVA inspection, import and export now run in Python without calling `govc`. Inspect network and property mappings locally, import over certificate-pinned HTTPS, and export powered-off VMs to descriptor-first archives with SHA-256 manifests. Cancellation waits for the transfer worker to settle and reports uncertain lease outcomes. Other tool families still require `govc`.
 
 ## 0.1.4
 

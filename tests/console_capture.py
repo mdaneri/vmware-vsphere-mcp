@@ -3,7 +3,9 @@ import asyncio
 import base64
 import os
 import sys
+from contextlib import suppress
 from pathlib import Path
+from threading import Event
 from unittest.mock import MagicMock, patch
 
 from mcp.shared.memory import create_connected_server_and_client_session
@@ -42,7 +44,6 @@ async def exercise_console_capture():
             conn = https.return_value
             response = conn.getresponse.return_value.__enter__.return_value
             response.status = 200
-            response.read.return_value = PNG
             async with create_connected_server_and_client_session(vm_console.mcp) as client:
                 args = {"vm": "/DC0/vm/VM with spaces"}
                 for invalid in ({}, {"vm": ""}, {"vm": "default"}, {"vm": "/DC0/vm/*"}, {"vm": "-h5"}):
@@ -50,6 +51,7 @@ async def exercise_console_capture():
                 login.assert_not_called()
 
                 async def success():
+                    response.read1.side_effect = [PNG, b""]
                     result = await client.call_tool("vm_console_screenshot", args)
                     assert not result.isError and result.structuredContent is None, result
                     image, = result.content
@@ -93,12 +95,11 @@ async def exercise_console_capture():
                 assert conn.request.call_count == 4
                 response.status = 200
                 for data in (b"fixture-session-ticket", PNG[:16], PNG + b"fixture-ticket", PNG[:-13] + b"fixture-password"):
-                    response.read.return_value = data
+                    response.read1.side_effect = [data, b""]
                     await failure("did not return a PNG")
-                response.read.return_value = PNG
-                response.read.side_effect = TimeoutError("fixture-password")
+                response.read1.side_effect = TimeoutError("fixture-password")
                 await failure("Timed out")
-                response.read.side_effect = None
+                response.read1.side_effect = None
                 login.assert_called_once()
                 response.status = 401
                 await failure("expired again")
@@ -106,6 +107,36 @@ async def exercise_console_capture():
                 response.status = 200
                 await success()
                 assert login.call_count == 3
+
+                # A socket timeout alone cannot bound a slow stream. Simulate a
+                # read blocked until the MCP timeout interrupts the socket.
+                started = Event()
+                interrupted = Event()
+                closed = Event()
+                conn.sock.shutdown.side_effect = lambda how: interrupted.set()
+                conn.close.side_effect = closed.set
+
+                def stalled_read(size):
+                    started.set()
+                    interrupted.wait(3)
+                    return b""
+
+                response.read1.side_effect = stalled_read
+                with patch.object(vm_console, "TIMEOUT", 0.3):
+                    await failure("Timed out")
+                assert interrupted.is_set()
+                assert await asyncio.to_thread(closed.wait, 1)
+
+                for event in (started, interrupted, closed):
+                    event.clear()
+                task = asyncio.create_task(vm_console.vm_console_screenshot(**args))
+                assert await asyncio.to_thread(started.wait, 2)
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+                assert task.cancelled() and interrupted.is_set()
+                assert await asyncio.to_thread(closed.wait, 1)
+                await success()
 
     print("Console MCP fixtures OK (PNG, exact path, session, power state and sanitized errors)", flush=True)
 

@@ -1,10 +1,12 @@
 """Read still images from a vCenter VM console."""
 import asyncio
+import socket
 import ssl
 import time
-from contextlib import closing
+from contextlib import closing, suppress
 from http.client import HTTPSConnection
 from io import BytesIO
+from threading import Event
 from urllib.parse import urlencode
 
 from mcp.server.fastmcp import Image
@@ -40,15 +42,38 @@ def validate_png(data):
     return data
 
 
+class CaptureDeadline:
+    """Interrupt the worker's private socket even during a blocking header or body read."""
+
+    def __init__(self):
+        self.expires = time.monotonic() + TIMEOUT
+        self.cancelled = Event()
+        self.sock = None
+
+    def remaining(self):
+        seconds = self.expires - time.monotonic()
+        if self.cancelled.is_set() or seconds <= 0:
+            raise TimeoutError
+        return seconds
+
+    def cancel(self):
+        self.cancelled.set()
+        sock = self.sock
+        if sock is not None:
+            with suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+
+
 def download(stub, vm_id, deadline):
     url = endpoint()
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise SessionError(TIMED_OUT)
     # Use the leased SOAP client's TLS context and cookie only at its own
     # origin. HTTPSConnection never follows redirects or writes a file.
-    with closing(HTTPSConnection(url.hostname, url.port or 443, timeout=remaining,
+    with closing(HTTPSConnection(url.hostname, url.port or 443, timeout=deadline.remaining(),
                                  context=stub.schemeArgs["context"])) as conn:
+        conn.connect()
+        # HTTPConnection may detach the socket when the server sends Connection: close.
+        deadline.sock = conn.sock
+        conn.sock.settimeout(deadline.remaining())
         conn.request("GET", "/screen?" + urlencode({"id": vm_id}),
                      headers={"Cookie": stub.cookie.split(";", 1)[0], "Accept": "image/png"})
         with conn.getresponse() as response:
@@ -58,8 +83,15 @@ def download(stub, vm_id, deadline):
                 raise SessionError(DENIED)
             if response.status != 200:
                 raise SessionError("vCenter did not provide a console screenshot for the selected VM.")
-            data = response.read(MAX_BYTES + 1)
-    return validate_png(data)
+            data = BytesIO()
+            while data.tell() <= MAX_BYTES:
+                deadline.remaining()
+                chunk = response.read1(min(65536, MAX_BYTES + 1 - data.tell()))
+                if not chunk:
+                    break
+                data.write(chunk)
+    deadline.remaining()
+    return validate_png(data.getvalue())
 
 
 @sdk(read=True)
@@ -102,9 +134,14 @@ async def vm_console_screenshot(vm: str) -> Image:
     if not safe(vm).startswith("/") or not vm.rsplit("/", 1)[-1].strip():
         raise ValueError("Select one VM by its absolute inventory path from inventory.")
 
+    deadline = CaptureDeadline()
     try:
         async with asyncio.timeout(TIMEOUT):
-            image = await asyncio.to_thread(capture, vm, time.monotonic() + TIMEOUT)
+            image = await asyncio.to_thread(capture, vm, deadline)
+    except asyncio.CancelledError:
+        deadline.cancel()
+        raise
     except TimeoutError:
+        deadline.cancel()
         raise ValueError(TIMED_OUT) from None
     return Image(data=image, format="png")

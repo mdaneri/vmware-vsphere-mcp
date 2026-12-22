@@ -1,5 +1,9 @@
 # Version history
 
+## 0.1.5
+
+OVA inspection, import and export now run in Python without calling `govc`. Inspect network and property mappings locally, import over certificate-pinned HTTPS, and export powered-off VMs to descriptor-first archives with SHA-256 manifests. Cancellation waits for the transfer worker to settle and reports uncertain lease outcomes. Other tool families still require `govc`.
+
 ## 0.1.4
 
 Connection status, inventory, VM details and device lists now reuse the shared pyVmomi session. Host inventory reads VM power states and placement in batches. Use exact inventory paths or IDs to distinguish duplicate names. Other operations still require `govc`.

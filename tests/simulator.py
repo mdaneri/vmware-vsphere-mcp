@@ -20,6 +20,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.types import ElicitResult
 from mcp.client.stdio import stdio_client
 
+from vm_lifecycle_checks import exercise_vm_lifecycle
 from console_capture import exercise_console_capture
 from guest_os_checks import exercise_guest_os_fixture
 from placement_checks import exercise_placement, exercise_placement_fixtures
@@ -325,6 +326,8 @@ async def exercise(directory, env, server):
         assert info["config"]["hardware"]["numCPU"] == 3
         assert info["config"]["guestId"] == guest_id
         vm_id = info["self"]["value"]
+        await call("vm_reconfigure", vm="VirtualMachine:" + vm_id, new_name="Renamed VM")
+        await call("vm_reconfigure", vm="/DC0/vm/Renamed VM", new_name=vm)
         guest = json.loads(await call("guest_status", vm_id=vm_id))
         assert guest["power_state"] == "poweredOff" and not guest["ready"], guest
         console_args = {"vm": f"/DC0/vm/{vm}"}
@@ -346,7 +349,7 @@ async def exercise(directory, env, server):
         await call("vm_power", vm=vm, action="off")
         await exercise_boot_order(directory, env, client, call, f"/DC0/vm/{vm}")
         await call("snapshot_change", vm=vm, action="create", snapshot="s1")
-        assert "s1" in await call("snapshots", vm=vm)
+        assert (await call("snapshots", vm=vm)).splitlines() == ["s1", "."]
         await call("snapshot_change", vm=vm, action="revert", snapshot="s1")
         await call("snapshot_change", vm=vm, action="remove", snapshot="s1")
         await call("vm_clone", vm=vm, clone_name="McpClone", **place)
@@ -355,11 +358,17 @@ async def exercise(directory, env, server):
         devices = await call("vm_devices", vm=vm)
         nics = [line.split()[0] for line in devices.splitlines() if line.startswith("ethernet-")]
         assert len(nics) == 2
-        await call("adapter_change", vm=vm, device=nics[-1], action="remove")
+        for action in ("disconnect", "connect", "move"):
+            await call("adapter_change", vm=vm, device=nics[-1], action=action, network="VM Network")
+        await call("adapter_change", vm=vm, device=nics[0], action="remove")
+        await call("adapter_change", vm=vm, device=nics[-1], action="connect")
         await call("disk_add", vm=vm, disk_path=vm+"/data", size_gb=1)
         disks = [line.split()[0] for line in (await call("vm_devices", vm=vm)).splitlines() if line.startswith("disk-")]
         await call("disk_expand", vm=vm, device=disks[-1], size_gb=2)
+        shrink = await client.call_tool("disk_expand", dict(vm=vm, device=disks[-1], size_gb=1))
+        assert shrink.isError and "larger" in shrink.content[0].text
         await call("disk_detach", vm=vm, device=disks[-1])
+        assert disks[-1] not in await call("vm_devices", vm=vm)
         host = "/DC0/host/DC0_C0/DC0_C0_H0"
         await call("host_networks", host=host)
         await call("standard_switch_create", host=host, switch="mcpStd")
@@ -431,6 +440,7 @@ def main():
                         time.sleep(.1)
                 asyncio.run(exercise(directory, env, args.server))
                 asyncio.run(exercise_console_capture())
+                asyncio.run(exercise_vm_lifecycle())
             finally:
                 sim.terminate()
 

@@ -1,8 +1,12 @@
 # Version history
 
-## 0.1.7
+## 0.1.8
 
 Host network inspection and standard and distributed switch and port group management now use shared pyVmomi sessions. Networking commands select objects within the configured datacenter and report conflicting distributed configuration changes without replaying writes. Other tool families still require `govc`.
+
+## 0.1.7
+
+VM creation, reconfiguration, power actions, full clones, deletion, snapshots, disks and adapters now use the shared pyVmomi session. Disk detachment keeps the backing file. Guest shutdown and restart only request the action through VMware Tools. If task status is lost, check the reported task ID before retrying. Other tool families still require `govc`.
 
 ## 0.1.6
 

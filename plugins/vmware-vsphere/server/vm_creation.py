@@ -1,14 +1,20 @@
-"""Create a powered-off VM with a datastore-backed installer ISO."""
+"""Create a powered-off VM with an optional datastore-backed installer ISO."""
 import posixpath
 import re
 
 from pyVmomi import vim
 
 from backend import safe, session
-from sessions import SessionError, sdk, verify_write, wait_task
+from sessions import SessionError, sdk, verify_write
 from datastores import browse
+from guest_ops import properties
+from vm_tasks import complete
 
 device = vim.vm.device
+
+
+def power_state(si, vm):
+    return properties(si, vm, "runtime.powerState")["runtime.powerState"]
 
 
 def inventory_objects(si, container, kind):
@@ -20,8 +26,12 @@ def inventory_objects(si, container, kind):
 
 
 def select(si, selector, objects, label):
-    safe(selector)
-    if selector.startswith("/"):
+    selector = safe(selector)
+    kind, _, object_id = selector.partition(":")
+    if kind in {"ResourcePool", "Folder", "Datastore", "Network", "DistributedVirtualPortgroup",
+                "HostSystem", "VirtualMachine", "Datacenter", "OpaqueNetwork"} and object_id:
+        matches = [obj for obj in objects if obj._moId == object_id and obj._wsdlName == kind]
+    elif selector.startswith("/"):
         obj = si.content.searchIndex.FindByInventoryPath(selector)
         matches = [obj] if obj in objects else []
     else:
@@ -100,26 +110,31 @@ def config_spec(vm_name, cpu, memory_mb, disk_gb, guest_id, disk_store, network,
         backing=device.VirtualDisk.FlatVer2BackingInfo(fileName=f"[{disk_store.name}]", diskMode="persistent",
                                                        thinProvisioned=True))
     nic = device.VirtualE1000(key=-102, backing=network_backing(network),
-        connectable=device.VirtualDevice.ConnectInfo(startConnected=True, allowGuestControl=True, connected=False))
-    sata = device.VirtualAHCIController(key=-103, busNumber=0)
-    cdrom = device.VirtualCdrom(key=-104, controllerKey=sata.key, unitNumber=0,
-        backing=device.VirtualCdrom.IsoBackingInfo(fileName=iso_backing),
-        connectable=device.VirtualDevice.ConnectInfo(startConnected=True, allowGuestControl=True, connected=False))
+        connectable=device.VirtualDevice.ConnectInfo(startConnected=True, allowGuestControl=iso_backing is not None,
+                                                     connected=False))
     changes = [
         device.VirtualDeviceSpec(operation="add", device=scsi),
         device.VirtualDeviceSpec(operation="add", device=disk, fileOperation="create"),
         device.VirtualDeviceSpec(operation="add", device=nic),
-        device.VirtualDeviceSpec(operation="add", device=sata),
-        device.VirtualDeviceSpec(operation="add", device=cdrom),
     ]
+    if iso_backing is not None:
+        sata = device.VirtualAHCIController(key=-103, busNumber=0)
+        cdrom = device.VirtualCdrom(key=-104, controllerKey=sata.key, unitNumber=0,
+            backing=device.VirtualCdrom.IsoBackingInfo(fileName=iso_backing),
+            connectable=device.VirtualDevice.ConnectInfo(startConnected=True, allowGuestControl=True, connected=False))
+        changes.extend([
+            device.VirtualDeviceSpec(operation="add", device=sata),
+            device.VirtualDeviceSpec(operation="add", device=cdrom),
+        ])
     return vim.vm.ConfigSpec(name=vm_name, guestId=guest_id, numCPUs=cpu, memoryMB=memory_mb,
+                            firmware=None if iso_backing else "bios",
                             files=vim.vm.FileInfo(vmPathName=f"[{disk_store.name}]"), deviceChange=changes)
 
 
 @sdk()
 def create_with_iso(vm_name, datastore, pool, folder, network, cpu, memory_mb, disk_gb, guest_id,
                     iso_datastore, iso_path, host):
-    if (not iso_path.casefold().endswith(".iso") or iso_path.startswith("[") or re.match(r"^[A-Za-z]:", iso_path)
+    if iso_path is not None and (not iso_path.casefold().endswith(".iso") or iso_path.startswith("[") or re.match(r"^[A-Za-z]:", iso_path)
             or any(char in iso_path for char in "\\\x00\n\r")
             or any(part in {"", ".", ".."} for part in iso_path.split("/"))):
         raise SessionError("Use a datastore-relative .iso file path with forward slashes, such as images/linux.iso.")
@@ -129,22 +144,32 @@ def create_with_iso(vm_name, datastore, pool, folder, network, cpu, memory_mb, d
         pools = inventory_objects(si, dc.hostFolder, vim.ResourcePool)
         target_pool = select(si, pool, pools, "resource pool in the VM folder's datacenter")
         disk_store = select(si, datastore, dc.datastore, "disk datastore in the VM folder's datacenter")
-        iso_store = select(si, iso_datastore, dc.datastore, "ISO datastore in the VM folder's datacenter")
         target_network = select(si, network, dc.network, "network in the VM folder's datacenter")
-        hosts = target_pool.owner.host
-        requested = select(si, host, hosts, "host in the selected resource pool") if host is not None else None
-        target_host = placement_host(hosts, disk_store, iso_store, target_network, requested)
+        backing = target_host = None
+        if iso_path is not None:
+            iso_store = select(si, iso_datastore, dc.datastore, "ISO datastore in the VM folder's datacenter")
+            hosts = target_pool.owner.host
+            requested = select(si, host, hosts, "host in the selected resource pool") if host is not None else None
+            target_host = placement_host(hosts, disk_store, iso_store, target_network, requested)
 
-        backing = f"[{iso_store.name}] {iso_path}"
-        entries = browse(si, iso_store, iso_store.name, posixpath.dirname(iso_path), recursive=False, extension=".iso")
-        if not any(entry["path"] == iso_path for entry in entries):
-            raise SessionError(f"Installer ISO {backing!r} was not found.")
+            backing = f"[{iso_store.name}] {iso_path}"
+            entries = browse(si, iso_store, iso_store.name, posixpath.dirname(iso_path), recursive=False, extension=".iso")
+            if not any(entry["path"] == iso_path for entry in entries):
+                raise SessionError(f"Installer ISO {backing!r} was not found.")
 
         spec = config_spec(vm_name, cpu, memory_mb, disk_gb, guest_id, disk_store, target_network, backing)
         task = target_folder.CreateVM_Task(config=spec, pool=target_pool, host=target_host)
-        vm = wait_task(task)
+        vm = complete(task)
         with verify_write("VM creation", vm._moId):
             config = vm.config
+            if not backing:
+                if (power_state(si, vm) != "poweredOff" or vm.name != vm_name or config.guestId != guest_id
+                        or config.hardware.numCPU != cpu or config.hardware.memoryMB != memory_mb
+                        or not any(isinstance(d, device.VirtualDisk) and d.capacityInKB == disk_gb * 1024**2
+                                   for d in config.hardware.device)
+                        or not any(isinstance(d, device.VirtualE1000) for d in config.hardware.device)):
+                    raise SessionError("Unexpected VM configuration.")
+                return "Completed"
             for cdrom in config.hardware.device if config else ():
                 if (isinstance(cdrom, device.VirtualCdrom) and isinstance(cdrom.backing, device.VirtualCdrom.IsoBackingInfo)
                         and cdrom.backing.fileName == backing and cdrom.connectable and cdrom.connectable.startConnected):

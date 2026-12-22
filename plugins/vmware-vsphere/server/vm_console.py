@@ -13,6 +13,7 @@ from PIL import Image as Pillow
 from pyVmomi import vim, vmodl
 
 from backend import mcp, safe, session
+from inventory import collect, resolve
 from sessions import Expired, SessionError, endpoint, sdk
 
 TIMEOUT = 30
@@ -65,21 +66,16 @@ def download(stub, vm_id, deadline):
 def capture(path, deadline):
     with session() as si:
         try:
-            vm = si.content.searchIndex.FindByInventoryPath(path)
-            if not isinstance(vm, vim.VirtualMachine):
+            content = si.content
+            try:
+                vm = resolve(content, path, vim.VirtualMachine)
+            except SessionError:
+                raise SessionError(MISSING) from None
+            state = collect(content, [vm], vim.VirtualMachine, [
+                "runtime.connectionState", "runtime.powerState",
+            ]).get(vm)
+            if not state:
                 raise SessionError(MISSING)
-            collector = vmodl.query.PropertyCollector
-            rows = si.content.propertyCollector.RetrieveContents(specSet=[collector.FilterSpec(
-                objectSet=[collector.ObjectSpec(obj=vm)],
-                propSet=[collector.PropertySpec(type=vim.VirtualMachine, pathSet=[
-                    "runtime.connectionState", "runtime.powerState",
-                ])],
-            )])
-            if not rows:
-                raise SessionError(MISSING)
-            for missing in rows[0].missingSet:
-                raise missing.fault.fault
-            state = {prop.name: prop.val for prop in rows[0].propSet}
             if state.get("runtime.connectionState") != "connected":
                 raise SessionError("The selected VM is inaccessible or disconnected.")
             if state.get("runtime.powerState") != "poweredOn":

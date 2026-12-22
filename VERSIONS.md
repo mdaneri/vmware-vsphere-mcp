@@ -1,8 +1,12 @@
 # Version history
 
-## 0.1.4
+## 0.1.5
 
 `vm_console_screenshot` now retrieves and validates a single PNG in memory using the shared vCenter session. Console capture no longer launches `govc`. Other operations still require it.
+
+## 0.1.4
+
+Connection status, inventory, VM details and device lists now reuse the shared pyVmomi session. Host inventory reads VM power states and placement in batches. Use exact inventory paths or IDs to distinguish duplicate names. Other operations still require `govc`.
 
 ## 0.1.3
 

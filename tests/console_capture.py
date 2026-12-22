@@ -31,9 +31,10 @@ async def exercise_console_capture():
         vm = vim.VirtualMachine("vm-123")
         connection = vmodl.DynamicProperty(name="runtime.connectionState", val="connected")
         power = vmodl.DynamicProperty(name="runtime.powerState", val="poweredOn")
-        si.content.propertyCollector.RetrieveContents.return_value = [
+        retrieve = si.content.propertyCollector.RetrievePropertiesEx
+        retrieve.return_value = vmodl.query.PropertyCollector.RetrieveResult(objects=[
             vmodl.query.PropertyCollector.ObjectContent(obj=vm, propSet=[connection, power])
-        ]
+        ])
         lookup.return_value = vm
         with patch.object(sessions.Config, "context"), patch.object(sessions, "trust_material", return_value=(None, None)), \
                 patch.object(sessions, "SmartConnect", return_value=si) as login, \
@@ -62,6 +63,9 @@ async def exercise_console_capture():
 
                 await success()
                 lookup.assert_called_once_with(args["vm"])
+                spec, = retrieve.call_args.kwargs["specSet"]
+                assert spec.objectSet[0].obj == vm
+                assert list(spec.propSet[0].pathSet) == ["runtime.connectionState", "runtime.powerState"]
                 assert https.call_args.args == ("127.0.0.1", 1)
                 assert https.call_args.kwargs["context"] is si._stub.schemeArgs["context"]
                 assert 0 < https.call_args.kwargs["timeout"] <= 30

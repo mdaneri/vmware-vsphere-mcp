@@ -10,7 +10,7 @@ from pyVmomi import vim
 
 import backend
 from backend import name
-from sessions import SessionError, UnknownWrite, execute, sdk, current_config
+from sessions import SessionError, UnknownWrite, execute, sdk, datacenter, endpoint
 
 from inventory import resolve as resolve_inventory
 
@@ -119,7 +119,7 @@ def placement(datastore, pool, folder, networks):
         target = lookup(vim.Folder, folder)
         if "VirtualMachine" not in target.childType:
             raise SessionError("Select a VM folder.")
-        configured = current_config().datacenter
+        configured = datacenter()
         if configured:
             dc = target.parent
             while isinstance(dc, vim.Folder):
@@ -146,7 +146,7 @@ def check(stop):
 
 def create(stop, key, existing, operation):
     # Serialize the preflight and write for a destination, including across job types.
-    key = (current_config().url.netloc, *key)
+    key = (endpoint().netloc, *key)
     with _lock:
         if key in _busy:
             raise SessionError("Another job is writing this destination.")

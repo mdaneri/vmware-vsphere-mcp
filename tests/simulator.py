@@ -41,6 +41,37 @@ def certificate(directory):
                                                          serialization.NoEncryption()))
 
 
+async def compare_inventory(directory, env, call):
+    """Compare representative pre-migration output on the same disposable inventory."""
+    def baseline(*args):
+        return subprocess.check_output([env["VSPHERE_GOVC"], *args], text=True, env={
+            **env, "GOVC_TLS_CA_CERTS": str(directory / "cert.pem"), "GOVC_VIM_VERSION": "-",
+        }).strip()
+
+    assert json.loads(await call("connection_status")) == json.loads(baseline("about", "-json"))
+    for kind, cls in (("vm", "VirtualMachine"), ("host", "HostSystem"), ("network", "Network"),
+                      ("datastore", "Datastore"), ("pool", "ResourcePool"), ("folder", "Folder"),
+                      ("switch", "DistributedVirtualSwitch"), ("datacenter", "Datacenter"),
+                      ("cluster", "ClusterComputeResource")):
+        expected = baseline("find", "-l", "-I", "/", "-type", cls)
+        actual = await call("inventory", kind=kind)
+        assert sorted(actual.splitlines()) == sorted(expected.splitlines()), (kind, actual, expected)
+    host = "/DC0/host/DC0_H0/DC0_H0"
+    expected = baseline("find", "-l", "-I", host, "-type", "VirtualMachine")
+    actual = await call("inventory", kind="vm", root=host)
+    assert sorted(actual.splitlines()) == sorted(expected.splitlines())
+    vm_id, path = actual.splitlines()[0].split(maxsplit=1)
+    old = json.loads(baseline("vm.info", "-json", path))["virtualMachines"][0]
+    new = json.loads(await call("vm_info", vm=vm_id))["virtualMachines"][0]
+    assert new.keys() == old.keys()
+    for field in ("name", "self", "parent", "resourcePool", "network", "datastore"):
+        assert new[field] == old[field], field
+    assert new["runtime"]["host"] == old["runtime"]["host"]
+    assert new["runtime"]["powerState"] == old["runtime"]["powerState"]
+    assert new["config"]["hardware"]["numCPU"] == old["config"]["hardware"]["numCPU"]
+    assert await call("vm_devices", vm=path) == baseline("device.ls", "-vm", path)
+
+
 async def exercise_datastores(directory, env, call):
     setup_env = {**env, "GOVC_TLS_CA_CERTS": str(directory / "cert.pem")}
     primary = "/DC0/datastore/LocalDS_0"
@@ -256,6 +287,7 @@ async def exercise(directory, env, server):
         assert (await client.call_tool("vm_guest_ids", {"cluster": cluster_path})).isError
         decision = "approve"
         assert json.loads(await call("certificate_review"))["trusted"]
+        await compare_inventory(directory, env, call)
         about = json.loads(await call("connection_status"))["about"]
         assert about["apiType"] == "VirtualCenter" and about["apiVersion"] == "9.0.0.0", about
         assert "/DC0" in await call("inventory", kind="datacenter")

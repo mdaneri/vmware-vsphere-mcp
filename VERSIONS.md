@@ -4,6 +4,10 @@
 
 Content Library listing, OVA upload, VM capture and deployment now use shared vCenter sessions and the Automation REST API. Interrupted jobs check remote state before reporting their outcome. Check the target before retrying any job with an unknown outcome. Other tool families still require `govc`.
 
+## 0.1.4
+
+Connection status, inventory, VM details and device lists now reuse the shared pyVmomi session. Host inventory reads VM power states and placement in batches. Use exact inventory paths or IDs to distinguish duplicate names. Other operations still require `govc`.
+
 ## 0.1.3
 
 The MCP server now reuses vCenter sessions across pyVmomi tools, including Guest Operations. Concurrent calls share refreshes, and safe reads retry once after confirmed expiry. If a write loses its response, check the task or target state before retrying. If verification fails after VM creation or a boot order change succeeds, the error identifies the VM and confirms that the task completed. The server also provides a separate lazy REST session for upcoming migrations. Existing CLI operations still require `govc`.

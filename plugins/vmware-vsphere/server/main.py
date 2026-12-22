@@ -3,12 +3,13 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from backend import flags, mcp, name, run, safe
+from backend import mcp, name, safe
 import boot_order
 import certificate
 import datastores
 import guest_ops
 import guest_os
+import inventory as inspection
 import networks
 import transfers
 import vm_console
@@ -21,22 +22,19 @@ Positive = Annotated[int, Field(gt=0)]
 @mcp.tool()
 async def connection_status():
     """Read vCenter identity, API version and build."""
-    return await run("about", "-json")
+    return await asyncio.to_thread(inspection.about)
 
 
 @mcp.tool()
 async def inventory(kind: Literal["vm", "host", "network", "datastore", "pool", "folder", "switch", "datacenter", "cluster"], root: str = "/"):
     """Find objects by type. Return inventory paths and IDs for exact selection."""
-    types = {"vm":"VirtualMachine", "host":"HostSystem", "network":"Network", "datastore":"Datastore",
-             "pool":"ResourcePool", "folder":"Folder", "switch":"DistributedVirtualSwitch", "datacenter":"Datacenter",
-             "cluster":"ClusterComputeResource"}
-    return await run("find", "-l", "-I", safe(root), "-type", types[kind])
+    return await asyncio.to_thread(inspection.listing, kind, root)
 
 
 @mcp.tool()
 async def vm_info(vm: str):
     """Inspect VM configuration, devices, guest state and placement."""
-    return await run("vm.info", "-json", safe(vm))
+    return await asyncio.to_thread(inspection.inspect_vm, vm)
 
 
 @mcp.tool()
@@ -101,7 +99,7 @@ async def snapshot_change(vm: str, action: Literal["create", "remove", "revert"]
 @mcp.tool()
 async def vm_devices(vm: str):
     """List device names for disk or adapter operations."""
-    return await run("device.ls", *flags(vm=vm))
+    return await asyncio.to_thread(inspection.inspect_vm, vm, devices=True)
 
 
 @mcp.tool()

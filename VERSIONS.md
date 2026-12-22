@@ -1,8 +1,12 @@
 # Version history
 
-## 0.1.4
+## 0.1.5
 
 VM creation, reconfiguration, power actions, full clones, deletion, snapshots, disks and adapters now use the shared pyVmomi session. Disk detachment keeps the backing file. Guest shutdown and restart only request the action through VMware Tools. If task status is lost, check the reported task ID before retrying. Other tool families still require `govc`.
+
+## 0.1.4
+
+Connection status, inventory, VM details and device lists now reuse the shared pyVmomi session. Host inventory reads VM power states and placement in batches. Use exact inventory paths or IDs to distinguish duplicate names. Other operations still require `govc`.
 
 ## 0.1.3
 

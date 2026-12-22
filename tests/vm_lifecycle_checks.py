@@ -12,10 +12,11 @@ from pyVmomi import vim
 async def exercise_vm_lifecycle():
     server = Path(__file__).resolve().parents[1] / "plugins/vmware-vsphere/server"
     with patch.object(sys, "path", [str(server), *sys.path]), patch.dict(os.environ, {}, clear=True):
+        import inventory
         import main
         import vm_lifecycle as lifecycle
 
-        vm = Mock()
+        vm = Mock(spec=vim.VirtualMachine)
         vm.name = "Fixture VM"
         vm._moId = "vm-42"
         vm.config.changeVersion = "1"
@@ -25,7 +26,8 @@ async def exercise_vm_lifecycle():
         other._moId = "vm-43"
         objects = [vm, other]
         with (patch.object(lifecycle, "session", return_value=nullcontext(Mock())),
-              patch.object(lifecycle, "inventory_objects", return_value=objects)):
+              patch.object(inventory, "configured_dc", return_value=None),
+              patch.object(inventory, "descendants", side_effect=lambda *args: {o: {"name": o.name} for o in objects})):
             async with create_connected_server_and_client_session(main.mcp) as client:
                 async def call(tool, error=None, **args):
                     result = await client.call_tool(tool, {"vm": vm.name, **args})
@@ -33,7 +35,7 @@ async def exercise_vm_lifecycle():
                     assert (error or "Completed") in result.content[0].text, result
                     assert "private-detail" not in result.model_dump_json()
 
-                await call("vm_delete", "Select one VM")
+                await call("vm_delete", "Ambiguous")
                 vm.Destroy_Task.assert_not_called()
                 other.Destroy_Task.assert_not_called()
                 objects.pop()

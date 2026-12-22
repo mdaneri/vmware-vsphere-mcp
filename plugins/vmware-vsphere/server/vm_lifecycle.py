@@ -1,38 +1,21 @@
 """VM lifecycle operations on the shared SOAP session."""
 import asyncio
-import os
 from copy import copy
 
 from pyVmomi import vim, vmodl
 
-from backend import safe, session
+from backend import session
+from inventory import device_name, resolve
 from sessions import SessionError, execute, verify_write
 from vm_creation import device, inventory_objects, network_backing, power_state, select, vm_folder
 from vm_tasks import complete
 from guest_ops import properties
 
 
-def resolve_vm(si, selector):
-    root = si.content.rootFolder
-    dc = os.getenv("GOVC_DATACENTER")
-    if dc and dc != "/":
-        root = select(si, dc, inventory_objects(si, root, vim.Datacenter), "datacenter")
-    if selector.startswith("/"):
-        vm = si.content.searchIndex.FindByInventoryPath(selector)
-        if isinstance(vm, vim.VirtualMachine):
-            parent = vm.parent
-            while parent and parent != root:
-                parent = parent.parent
-            if parent == root:
-                return vm
-        raise SessionError("Select a VM in the configured datacenter.")
-    return select(si, selector, inventory_objects(si, root, vim.VirtualMachine), "VM")
-
-
 async def invoke(selector, operation, *args):
     def call():
         with session() as si:
-            vm = resolve_vm(si, safe(selector))
+            vm = resolve(si.content, selector, vim.VirtualMachine)
             result = operation(si, vm, *args)
             return "Completed" if result is None else result
     return await asyncio.to_thread(execute, call, operation is snapshots)
@@ -141,13 +124,7 @@ def change_device(vm, config, operation, item, verify, create=False):
 
 
 def selected(config, kind, selector):
-    items = [d for d in config.hardware.device if isinstance(d, kind)]
-    if kind == device.VirtualDisk:
-        matches = [d for d in items if f"disk-{d.controllerKey}-{d.unitNumber}" == selector]
-    else:
-        # govc numbers Ethernet devices from PCI unit 7, preserving gaps after removal.
-        matches = [d for d in items if d.unitNumber is not None and not 36 <= d.unitNumber <= 45
-                   and f"ethernet-{d.unitNumber - 7}" == selector]
+    matches = [d for d in config.hardware.device if isinstance(d, kind) and device_name(d) == selector]
     if len(matches) != 1:
         raise SessionError("Select exactly one matching device from vm_devices.")
     return copy(matches[0])

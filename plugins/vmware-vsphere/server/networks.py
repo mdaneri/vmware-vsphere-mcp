@@ -1,5 +1,4 @@
 import json
-import os
 import re
 from typing import Annotated, Literal
 
@@ -7,7 +6,7 @@ from mcp.types import ToolAnnotations
 from pyVmomi import vim
 from pydantic import Field
 
-from vm_creation import inventory_objects, select
+from inventory import configured_dc, descendants, json_value, resolve, unique
 from backend import name, safe, session, worker_tool
 from sessions import SessionError, sdk, wait_task
 
@@ -20,33 +19,29 @@ Portgroup = vim.dvs.DistributedVirtualPortgroup
 
 
 def _datacenter(si):
-    centers = inventory_objects(si, si.content.rootFolder, vim.Datacenter)
-    configured = os.getenv("GOVC_DATACENTER")
-    if configured:
-        return select(si, configured, centers, "datacenter")
-    if len(centers) != 1:
+    content = si.content
+    center = configured_dc(content) or unique(descendants(
+        content, content.rootFolder, vim.Datacenter, ["name"]))
+    if not center:
         raise SessionError("Configure a single datacenter with GOVC_DATACENTER.")
-    return centers[0]
+    return center
 
 
 def _resolve(si, selector, kind, *, by_id=False):
-    safe(selector)
+    content = si.content
     dc = _datacenter(si)
+    obj = resolve(content, selector, kind)
+    if by_id and obj._moId != selector:
+        raise SessionError("Specify an exact managed object ID.")
+    # Global paths and IDs must still belong to the selected datacenter.
     folder = dc.hostFolder if kind is vim.HostSystem else dc.networkFolder
-    objects = inventory_objects(si, folder, kind)
-    if by_id:
-        objects = [obj for obj in objects if obj._GetMoId() == selector]
-    return select(si, selector, objects, kind._wsdlName)
+    if obj not in descendants(content, folder, kind, ["name"]):
+        raise SessionError("Object is outside the selected datacenter.")
+    return obj
 
 
 def _system(si, host, *, by_id=False):
     return _resolve(si, host, vim.HostSystem, by_id=by_id).configManager.networkSystem
-
-
-def _network_json(obj):
-    # Preserve the nested JSON text returned by host.vswitch.info and host.portgroup.info.
-    return {field.name: value for field in obj._GetPropertyList()
-            if (value := getattr(obj, field.name)) is not None and value != []}
 
 
 @worker_tool()
@@ -55,8 +50,8 @@ def host_networks(host: str):
     """Inspect the host's standard virtual switches and port groups."""
     with session() as si:
         info = _system(si, host).networkInfo
-        return {"switches": json.dumps({"vswitch": info.vswitch}, default=_network_json),
-                "port_groups": json.dumps({"portgroup": info.portgroup}, default=_network_json)}
+        return {"switches": json.dumps({"vswitch": info.vswitch}, default=json_value),
+                "port_groups": json.dumps({"portgroup": info.portgroup}, default=json_value)}
 
 
 def describe_host_placement(host):

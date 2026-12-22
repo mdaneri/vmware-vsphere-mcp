@@ -1,8 +1,12 @@
 # Version history
 
-## 0.1.4
+## 0.1.5
 
 Host network inspection and standard and distributed switch and port group management now use shared pyVmomi sessions. Networking commands select objects within the configured datacenter and report conflicting distributed configuration changes without replaying writes. Other tool families still require `govc`.
+
+## 0.1.4
+
+Connection status, inventory, VM details and device lists now reuse the shared pyVmomi session. Host inventory reads VM power states and placement in batches. Use exact inventory paths or IDs to distinguish duplicate names. Other operations still require `govc`.
 
 ## 0.1.3
 

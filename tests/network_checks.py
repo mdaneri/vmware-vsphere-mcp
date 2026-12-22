@@ -1,5 +1,4 @@
 """Isolated SDK fixtures for operations vcsim cannot apply or fault reliably."""
-import os
 import sys
 import unittest
 from contextlib import nullcontext
@@ -19,23 +18,24 @@ class NetworkTests(unittest.TestCase):
         self.enterContext(patch.object(net, "session", return_value=nullcontext(self.si)))
 
     def test_scope(self):
-        self.enterContext(patch.dict(os.environ, GOVC_DATACENTER="DC A"))
-        dc = NS(name="DC A", _moId="dc-1", hostFolder=object())
-        hosts = [NS(name="same host", _moId=oid) for oid in ("host-1", "host-2")]
+        dc = vim.Datacenter("dc-1")
+        hosts = [vim.HostSystem("host-1"), vim.HostSystem("host-2")]
         lookup = self.si.content.searchIndex.FindByInventoryPath
         lookup.return_value = hosts[1]
-        def objects(si, folder, kind):
-            if kind is vim.Datacenter:
-                return [dc]
-            self.assertIs(folder, dc.hostFolder)
-            return hosts
-        with patch.object(net, "inventory_objects", objects):
+        rows = {host: {"name": "same host"} for host in hosts}
+        with patch.object(net, "_datacenter", return_value=NS(hostFolder=object())), \
+             patch.object(net, "descendants", return_value=rows), \
+             patch("inventory.configured_dc", return_value=dc), \
+             patch("inventory.descendants", return_value=rows):
             self.assertIs(net._resolve(self.si, "host-1", vim.HostSystem), hosts[0])
             self.assertIs(net._resolve(self.si, "/DC A/host/same host", vim.HostSystem), hosts[1])
-            lookup.return_value = NS(name="same host", _moId="host-3")
+            lookup.return_value = vim.HostSystem("host-3")
             for selector in ("same host", "/DC B/host/same host", "host-3", "same*"):
                 with self.assertRaises(net.SessionError):
                     net._resolve(self.si, selector, vim.HostSystem)
+            rows[hosts[1]]["name"] = "unique"
+            with self.assertRaises(net.SessionError):
+                net._resolve(self.si, "unique", vim.HostSystem, by_id=True)
 
     def test_standard_edits(self):
         system = Mock()

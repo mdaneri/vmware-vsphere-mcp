@@ -2,11 +2,11 @@
 
 A local Codex plugin for vCenter VM lifecycle and hardware, standard and distributed networking, OVA files, and Content Library appliances. The first release targets vCenter 9.1. It uses shared vSphere APIs for intended 9.0 compatibility. Live results are specific to the tested build; 8.x compatibility is unverified.
 
-See the [architecture](ARCHITECTURE.md) for how the plugin connects to vCenter and the planned migration from `govc` to pyVmomi and REST. The [version history](VERSIONS.md) lists changes by release.
+See the [architecture](ARCHITECTURE.md) for how the plugin connects to vCenter using pyVmomi and REST. The [version history](VERSIONS.md) lists changes by release.
 
 ## Install
 
-Install Node.js, uv and VMware govc. The tested govc version is 0.56.2. Put govc on PATH or point VSPHERE_GOVC at its executable. On Windows the plugin also discovers the verified binary in the current user's LocalAppData/vsphere-plugin/tools/0.56.2 directory. uv provisions the Python runtime and locked dependencies on first launch. [govc releases](https://github.com/vmware/govmomi/releases)
+Install Node.js and uv. uv provisions the Python runtime and locked dependencies on first launch. The plugin runs without `govc`. The supported `GOVC_*` connection variables below are compatibility aliases for the native clients.
 
 Register the public marketplace and install the plugin. For a local development checkout, use `.` as the marketplace source.
 
@@ -112,7 +112,7 @@ The Content Library fixtures cover the current REST binding, interrupted uploads
 
 The OVA test uses pyVmomi fixtures and loopback HTTPS for disk export and reimport. The simulator lacks `ExportVm`, so its import test uses a local descriptor.
 
-The simulator test starts its own TLS-enabled vcsim, exercises approval and rejection over MCP, and checks VM, network, OVA import and library workflows. It verifies Guest Operations readiness for VMs without VMware Tools. SDK and loopback HTTPS fixtures cover guest authentication, file transfers and process operations because the simulator fixture has no guest OS.
+On macOS and Linux use `.ci-tools/vcsim` without the executable suffix. The simulator test starts its own TLS-enabled vcsim, exercises approval and rejection over MCP, and checks VM, network, OVA import and library workflows. It verifies Guest Operations readiness for VMs without VMware Tools. SDK and loopback HTTPS fixtures cover guest authentication, file transfers and process operations because the simulator fixture has no guest OS.
 
 Console screenshot tests verify powered-off and missing VM errors against vcsim. MCP fixtures cover successful image transport and permission failures because vcsim does not serve console images.
 
@@ -121,9 +121,10 @@ The networking checks compare standard networking before and after cleanup and r
 ```powershell
 uv run --locked --project plugins/vmware-vsphere/server python tests/content_library_rest.py
 uv run --locked --project plugins/vmware-vsphere/server python tests/ova_transfers.py
-uv run --locked --project plugins/vmware-vsphere/server python tests/simulator.py --govc C:/tools/govc.exe --vcsim C:/tools/vcsim.exe
+python tests/install_simulator.py .ci-tools
+uv run --locked --project plugins/vmware-vsphere/server python tests/simulator.py --vcsim .ci-tools/vcsim.exe
 uv run --locked --project plugins/vmware-vsphere/server python tests/guest_operations.py
 uv run --locked --project plugins/vmware-vsphere/server python tests/network_checks.py
 ```
 
-The opt-in live test creates uniquely named VMs, a folder, isolated switches, port groups and a library. It deletes test resources in reverse dependency order. Select the test host with GOVC_HOST and use `tests/lab.py --help` for placement arguments. Provide `--guest-ova` with an Ubuntu cloud appliance to verify VMware Tools power controls, snapshot recovery and guest traffic on both switch types. Provide `--transfer-directory` to exercise a network share. Run this test against an authorized disposable placement.
+The opt-in live test creates uniquely named VMs, a folder, isolated switches, port groups and a library. It deletes test resources in reverse dependency order. Select the test host with `--host` and `--host-id` and use `tests/lab.py --help` for placement arguments. Provide `--guest-ova` with an Ubuntu cloud appliance to verify VMware Tools power controls, snapshot recovery and guest traffic on both switch types. Provide `--transfer-directory` to exercise a network share. Run this test against an authorized disposable placement.

@@ -13,7 +13,11 @@ import main as api
 import networks
 import transfers
 from guest_checks import run_guest_checks
-from backend import run
+import backend
+from inventory import resolve
+from library_fixture import create_library, remove_library
+from pyVmomi import vim
+from sessions import wait_task
 
 
 async def job(response):
@@ -42,24 +46,29 @@ async def check(args):
         print(label, "OK", flush=True)
         return result
 
-    async def object_id(kind, selector):
-        data = await run("find", "-i", "/", "-type", kind, "-name", selector)
-        if len(data.splitlines()) != 1 or ":" not in data:
-            raise ValueError("Expected one matching object: " + selector)
-        return data.split(":", 1)[1].strip()
+    def object_id(kind, selector):
+        with backend.session() as si:
+            return resolve(si.content, selector, kind)._moId
+
+    def create_folder():
+        with backend.session() as si:
+            parent = resolve(si.content, args.folder, vim.Folder)
+            return parent.CreateFolder(tag)._moId
+
+    def empty_folder(oid):
+        with backend.session() as si:
+            target = resolve(si.content, folder, vim.Folder)
+            if target._moId != oid or target.childEntity:
+                raise RuntimeError("Test folder changed or is not empty")
+            wait_task(target.Destroy_Task())
 
     async def destroy_network(kind, oid):
         await asyncio.to_thread(networks.distributed_network_remove, kind, oid)
 
     async with AsyncExitStack() as cleanup:
-        await checked("Create test folder", run("folder.create", folder))
-        # Remove the folder only after checking it contains no remaining children.
-        async def empty_folder():
-            contents = await run("ls", folder + "/")
-            if contents != "Completed":
-                raise RuntimeError("Test folder is not empty: " + folder)
-            await run("object.destroy", folder)
-        cleanup.push_async_callback(empty_folder)
+        cleanup.callback(backend.sessions.close)
+        oid = await checked("Create test folder", asyncio.to_thread(create_folder))
+        cleanup.push_async_callback(asyncio.to_thread, empty_folder, oid)
         await checked("Standard switch", asyncio.to_thread(networks.standard_switch_create, args.host, std))
         cleanup.push_async_callback(asyncio.to_thread, networks.standard_switch_remove, args.host, std)
         await checked("Standard switch MTU", asyncio.to_thread(networks.standard_switch_edit, args.host_id, std, 1600))
@@ -67,13 +76,13 @@ async def check(args):
         cleanup.push_async_callback(asyncio.to_thread, networks.standard_portgroup, args.host, pg, "remove")
         await checked("Standard VLAN", asyncio.to_thread(networks.standard_portgroup, args.host, pg, "edit", vlan=43))
         await checked("Distributed switch", asyncio.to_thread(networks.distributed_switch_create, dvs))
-        dvs_id = await object_id("DistributedVirtualSwitch", dvs)
+        dvs_id = await asyncio.to_thread(object_id, vim.DistributedVirtualSwitch, dvs)
         cleanup.push_async_callback(destroy_network, "switch", dvs_id)
         await checked("Distributed MTU", asyncio.to_thread(networks.distributed_switch_edit, dvs, 1600))
         await checked("Host membership without physical uplinks", asyncio.to_thread(networks.distributed_switch_host, dvs_id, args.host_id, "add", []))
         cleanup.push_async_callback(asyncio.to_thread, networks.distributed_switch_host, dvs_id, args.host_id, "remove")
         await checked("Distributed port group", asyncio.to_thread(networks.distributed_portgroup_create, dvs, dist_pg, 42))
-        group_id = await object_id("DistributedVirtualPortgroup", dist_pg)
+        group_id = await asyncio.to_thread(object_id, vim.DistributedVirtualPortgroup, dist_pg)
         cleanup.push_async_callback(destroy_network, "portgroup", group_id)
         await checked("Distributed VLAN", asyncio.to_thread(networks.distributed_portgroup_edit, dist_pg, 43))
         await checked("Create VM", api.vm_create(vm, network=dist_pg, disk_gb=1, **place))
@@ -99,8 +108,8 @@ async def check(args):
             await checked("Reimport OVA", job(await transfers.ova_import(ova, imported, networks=mappings, **place)))
             cleanup.push_async_callback(api.vm_delete, folder + "/" + imported)
             await checked("Read imported VM", api.vm_info(folder + "/" + imported))
-            await checked("Create test library", run("library.create", "-ds="+args.datastore, tag))
-            cleanup.push_async_callback(run, "library.rm", tag)
+            key = await checked("Create test library", asyncio.to_thread(create_library, tag, args.datastore))
+            cleanup.push_async_callback(asyncio.to_thread, remove_library, key)
             await checked("Library upload", job(await transfers.library_upload(tag, ova, "upload")))
             await checked("Library capture", job(await transfers.library_capture(tag, vm_path, "capture")))
             for item in ["upload", "capture"]:

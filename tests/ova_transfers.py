@@ -86,7 +86,6 @@ class RoundTrip(unittest.TestCase):
         self.power = self.enterContext(patch.object(ova, "collect", return_value={self.vm: {"runtime.powerState":"poweredOff"}}))
         objects = {"vm": self.vm, "pool": self.pool, "ds": vim.Datastore("ds-1"), "pg": vim.Network("network-1")}
         self.enterContext(patch.object(ova, "select", side_effect=lambda si, key, *_: objects[key]))
-        self.enterContext(patch("backend.run", side_effect=AssertionError("unexpected CLI")))
 
     def export(self):
         return ova.export_ova(Event(), "vm", self.path)

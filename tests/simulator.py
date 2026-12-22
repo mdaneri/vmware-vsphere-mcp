@@ -1,7 +1,16 @@
-"""Run disposable end-to-end tests over MCP. Requires govc and vcsim."""
+"""Run disposable end-to-end tests over MCP. Requires vcsim."""
 import argparse
 import asyncio
 import datetime
+import hashlib
+import ssl
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
+from unittest.mock import patch
+
+from pyVim.connect import SmartConnection
+from pyVim.task import WaitForTask
+from pyVmomi import vim
 import ipaddress
 import json
 import os
@@ -42,51 +51,48 @@ def certificate(directory):
                                                          serialization.NoEncryption()))
 
 
-async def compare_inventory(directory, env, call):
-    """Compare representative pre-migration output on the same disposable inventory."""
-    def baseline(*args):
-        return subprocess.check_output([env["VSPHERE_GOVC"], *args], text=True, env={
-            **env, "GOVC_TLS_CA_CERTS": str(directory / "cert.pem"), "GOVC_VIM_VERSION": "-",
-        }).strip()
-
-    assert json.loads(await call("connection_status")) == json.loads(baseline("about", "-json"))
-    for kind, cls in (("vm", "VirtualMachine"), ("host", "HostSystem"), ("network", "Network"),
-                      ("datastore", "Datastore"), ("pool", "ResourcePool"), ("folder", "Folder"),
-                      ("switch", "DistributedVirtualSwitch"), ("datacenter", "Datacenter"),
-                      ("cluster", "ClusterComputeResource")):
-        expected = baseline("find", "-l", "-I", "/", "-type", cls)
-        actual = await call("inventory", kind=kind)
-        assert sorted(actual.splitlines()) == sorted(expected.splitlines()), (kind, actual, expected)
+async def compare_inventory(si, call):
+    content = si.content
+    about = json.loads(await call("connection_status"))["about"]
+    assert about["build"] == content.about.build
+    for kind, cls in (("vm", vim.VirtualMachine), ("host", vim.HostSystem), ("network", vim.Network),
+                      ("datastore", vim.Datastore), ("pool", vim.ResourcePool), ("folder", vim.Folder),
+                      ("switch", vim.DistributedVirtualSwitch), ("datacenter", vim.Datacenter),
+                      ("cluster", vim.ClusterComputeResource)):
+        view = content.viewManager.CreateContainerView(content.rootFolder, [cls], True)
+        try:
+            expected = {obj._moId for obj in view.view}
+        finally:
+            view.Destroy()
+        if cls == vim.Folder:
+            expected.add(content.rootFolder._moId)
+        rows = (await call("inventory", kind=kind)).splitlines()
+        assert {line.split()[0] for line in rows} == expected, kind
+        for line in rows:
+            oid, path = line.split(maxsplit=1)
+            assert (content.rootFolder if path == "/" else content.searchIndex.FindByInventoryPath(path))._moId == oid, path
     host = "/DC0/host/DC0_H0/DC0_H0"
-    expected = baseline("find", "-l", "-I", host, "-type", "VirtualMachine")
-    actual = await call("inventory", kind="vm", root=host)
-    assert sorted(actual.splitlines()) == sorted(expected.splitlines())
-    vm_id, path = actual.splitlines()[0].split(maxsplit=1)
-    old = json.loads(baseline("vm.info", "-json", path))["virtualMachines"][0]
-    new = json.loads(await call("vm_info", vm=vm_id))["virtualMachines"][0]
-    assert new.keys() == old.keys()
-    for field in ("name", "self", "parent", "resourcePool", "network", "datastore"):
-        assert new[field] == old[field], field
-    assert new["runtime"]["host"] == old["runtime"]["host"]
-    assert new["runtime"]["powerState"] == old["runtime"]["powerState"]
-    assert new["config"]["hardware"]["numCPU"] == old["config"]["hardware"]["numCPU"]
-    assert await call("vm_devices", vm=path) == baseline("device.ls", "-vm", path)
+    rows = (await call("inventory", kind="vm", root=host)).splitlines()
+    assert {row.split()[0] for row in rows} == {v._moId for v in content.searchIndex.FindByInventoryPath(host).vm}
+    oid, path = rows[0].split(maxsplit=1)
+    vm = vim.VirtualMachine(oid, si._stub)
+    info = json.loads(await call("vm_info", vm=oid))["virtualMachines"][0]
+    assert info["self"] == {"type": "VirtualMachine", "value": oid}
+    assert info["name"] == vm.name and info["runtime"]["host"]["value"] == content.searchIndex.FindByInventoryPath(host)._moId
+    assert info["config"]["hardware"]["numCPU"] == vm.config.hardware.numCPU
+    devices = await call("vm_devices", vm=path)
+    assert "VirtualDisk" in devices and "disk-" in devices
 
 
-async def exercise_datastores(directory, env, call):
-    setup_env = {**env, "GOVC_TLS_CA_CERTS": str(directory / "cert.pem")}
+async def exercise_datastores(si, upload, call):
     primary = "/DC0/datastore/LocalDS_0"
     secondary = "/DC0/datastore/LocalDS_1"
-
-    def seed(command, datastore, *args):
-        subprocess.run([env["VSPHERE_GOVC"], command, f"-ds={datastore}", *args], env=setup_env, check=True)
-
-    fixture = directory / "media-fixture"
-    fixture.write_bytes(b"media fixture")
-    seed("datastore.mkdir", primary, "-p", "Install Media/folder.iso")
-    seed("datastore.mkdir", secondary, "Install Media")
-    seed("datastore.upload", primary, str(fixture), "Install Media/folder.iso/Linux.ISO")
-    seed("datastore.upload", primary, str(fixture), "Install Media/notes.iso.txt")
+    mkdir = si.content.fileManager.MakeDirectory
+    dc = si.content.rootFolder.childEntity[0]
+    mkdir("[LocalDS_0] Install Media/folder.iso", dc, True)
+    mkdir("[LocalDS_1] Install Media", dc, True)
+    upload("LocalDS_0", "Install Media/folder.iso/Linux.ISO")
+    upload("LocalDS_0", "Install Media/notes.iso.txt")
 
     inventory = await call("inventory", kind="datastore")
     ids = {path: object_id for object_id, path in (line.split(maxsplit=1) for line in inventory.splitlines())}
@@ -122,20 +128,18 @@ async def exercise_datastores(directory, env, call):
     assert missing_folder["status"] == "error" and "FileNotFound" in missing_folder["error"], missing_folder
 
 
-async def exercise_iso_creation(directory, env, call, client, place):
-    setup_env = {**env, "GOVC_TLS_CA_CERTS": str(directory / "cert.pem")}
+async def exercise_iso_creation(si, upload, call, client, place):
     disk_store = "/DC0/datastore/LocalDS_0"
     iso_store = "/DC0/datastore/LocalDS_1"
     iso_path = "ISO Fixtures/Installer.ISO"
-    fixture = directory / "installer-fixture"
-    fixture.write_bytes(b"installer media fixture")
-    subprocess.run([env["VSPHERE_GOVC"], "datastore.mkdir", f"-ds={iso_store}", "ISO Fixtures"],
-                   env=setup_env, check=True)
-    subprocess.run([env["VSPHERE_GOVC"], "datastore.upload", f"-ds={iso_store}", str(fixture), iso_path],
-                   env=setup_env, check=True)
+    si.content.fileManager.MakeDirectory("[LocalDS_1] ISO Fixtures", si.content.rootFolder.childEntity[0], True)
+    upload("LocalDS_1", iso_path)
     host = "/DC0/host/DC0_C0/DC0_C0_H0"
     pool = place["pool"] + "/McpIsoPool"
-    subprocess.run([env["VSPHERE_GOVC"], "pool.create", pool], env=setup_env, check=True)
+    parent = si.content.searchIndex.FindByInventoryPath(place["pool"])
+    allocation = vim.ResourceAllocationInfo(reservation=0, expandableReservation=True, limit=-1,
+                                            shares=vim.SharesInfo(level="normal"))
+    parent.CreateResourcePool("McpIsoPool", vim.ResourceConfigSpec(cpuAllocation=allocation, memoryAllocation=allocation))
     args = {**place, "datastore": disk_store, "pool": pool, "network": "VM Network", "vm_name": "McpIso",
             "iso_datastore": iso_store, "iso_path": iso_path, "host": host}
 
@@ -174,7 +178,7 @@ async def exercise_iso_creation(directory, env, call, client, place):
     await call("vm_delete", vm=shared["vm"])
 
 
-async def exercise_boot_order(directory, env, client, call, vm):
+async def exercise_boot_order(si, client, call, vm):
     async def read(selector=vm):
         return json.loads(await call("vm_boot_order", vm=selector))
 
@@ -195,12 +199,15 @@ async def exercise_boot_order(directory, env, client, call, vm):
     await reject("vm_boot_order_change", "Omit order", vm=vm, action="reset", order=[])
     await reject("vm_boot_order_change", "unavailable or unsupported", vm=vm, action="set", order=["disk:999999"])
 
-    setup_env = {**env, "GOVC_TLS_CA_CERTS": str(directory / "cert.pem"), "GOVC_VIM_VERSION": "-"}
-    govc = env["VSPHERE_GOVC"]
+    target = si.content.searchIndex.FindByInventoryPath(vm)
+    spec = vim.vm.ConfigSpec(bootOptions=vim.vm.BootOptions(bootDelay=1250))
     if not any(device["selector"] == "cdrom" for device in initial["available_devices"]):
         await reject("vm_boot_order_change", "unavailable or unsupported", vm=vm, action="set", order=["cdrom"])
-        subprocess.run([govc, "device.cdrom.add", f"-vm={vm}"], env=setup_env, check=True)
-    subprocess.run([govc, "device.boot", f"-vm={vm}", "-delay=1250"], env=setup_env, check=True)
+        ide = next(d for d in target.config.hardware.device if isinstance(d, vim.vm.device.VirtualIDEController))
+        cd = vim.vm.device.VirtualCdrom(key=-1, controllerKey=ide.key, unitNumber=0,
+                                        backing=vim.vm.device.VirtualCdrom.RemotePassthroughBackingInfo(deviceName=""))
+        spec.deviceChange = [vim.vm.device.VirtualDeviceSpec(operation="add", device=cd)]
+    WaitForTask(target.ReconfigVM_Task(spec=spec))
 
     devices = [device["selector"] for device in (await read())["available_devices"]]
     disk, = (selector for selector in devices if selector.startswith("disk:"))
@@ -225,7 +232,7 @@ async def exercise_boot_order(directory, env, client, call, vm):
     assert options["bootDelay"] == 1250, options
 
 
-async def exercise(directory, env, server):
+async def exercise(si, upload, directory, env, server):
     guest_id = await exercise_guest_os_fixture()
     decision = "decline"
     async def approve_simulator(context, params):
@@ -243,6 +250,10 @@ async def exercise(directory, env, server):
     async with stdio_client(params) as (reader, writer), ClientSession(reader, writer, elicitation_callback=approve_simulator) as client:
         await client.initialize()
         listed = (await client.list_tools()).tools
+        # 0.1.2 (6e3ea8c), serialized using the locked MCP SDK.
+        schemas = {tool.name: [tool.inputSchema, tool.outputSchema] for tool in listed}
+        digest = hashlib.sha256(json.dumps(schemas, sort_keys=True).encode()).hexdigest()
+        assert len(listed) == 52 and digest == "2bcb68973e29c7b5a9298b15fcb69b878463daf13e5573c45133507d000dfd51", digest
         print("Discovered", len(listed), "tools", flush=True)
         datastore_tool = next(tool for tool in listed if tool.name == "datastore_list")
         assert datastore_tool.annotations.readOnlyHint is True
@@ -288,7 +299,7 @@ async def exercise(directory, env, server):
         assert (await client.call_tool("vm_guest_ids", {"cluster": cluster_path})).isError
         decision = "approve"
         assert json.loads(await call("certificate_review"))["trusted"]
-        await compare_inventory(directory, env, call)
+        await compare_inventory(si, call)
         about = json.loads(await call("connection_status"))["about"]
         assert about["apiType"] == "VirtualCenter" and about["apiVersion"] == "9.0.0.0", about
         assert "/DC0" in await call("inventory", kind="datacenter")
@@ -314,9 +325,9 @@ async def exercise(directory, env, server):
         assert (await client.call_tool("datastore_list", {
             "datastores": ["/DC0/datastore/LocalDS_0"], "folder": "../outside",
         })).isError
-        await exercise_datastores(directory, env, call)
+        await exercise_datastores(si, upload, call)
         place = dict(datastore="LocalDS_0", pool="/DC0/host/DC0_C0/Resources", folder="/DC0/vm")
-        await exercise_iso_creation(directory, env, call, client, place)
+        await exercise_iso_creation(si, upload, call, client, place)
         vm = "McpSmoke"
         assert await call("vm_create", vm_name=vm, network="VM Network", guest_id=guest_id, **place) == "Completed"
         original = json.loads(await call("vm_info", vm=vm))["virtualMachines"][0]
@@ -347,7 +358,7 @@ async def exercise(directory, env, server):
         assert guest["power_state"] == "poweredOn" and not guest["ready"] and "VMware Tools" in guest["error"], guest
         assert (await client.call_tool("guest_process_stop", {"vm_id": vm_id, "credential_ref": "fixture", "pid": 0})).isError
         await call("vm_power", vm=vm, action="off")
-        await exercise_boot_order(directory, env, client, call, f"/DC0/vm/{vm}")
+        await exercise_boot_order(si, client, call, f"/DC0/vm/{vm}")
         await call("snapshot_change", vm=vm, action="create", snapshot="s1")
         assert (await call("snapshots", vm=vm)).splitlines() == ["s1", "."]
         await call("snapshot_change", vm=vm, action="revert", snapshot="s1")
@@ -396,19 +407,13 @@ async def exercise(directory, env, server):
         await call("distributed_switch_edit", switch="mcpDVS", mtu=1600)
         await call("distributed_portgroup_create", switch="mcpDVS", group="mcpDPG", vlan=42)
         await call("distributed_portgroup_edit", group="mcpDPG", vlan=43)
-        from pyVim.connect import SmartConnection
-        import ssl
-        from urllib.parse import urlsplit
-        context = ssl.create_default_context(cafile=str(directory / "cert.pem"))
-        with SmartConnection(host="127.0.0.1", port=urlsplit(env["GOVC_URL"]).port,
-                             user="user", pwd="pass", sslContext=context) as si:
-            find = si.content.searchIndex.FindByInventoryPath
-            config = find("/DC0/network/mcpDVS").config
-            # vcsim 0.56.2 accepts ReconfigureDvs but retains the creation MTU.
-            assert config.maxMtu in (1550, 1600), config.maxMtu
-            assert config.uplinkPortPolicy.uplinkPortName == ["Uplink 1", "Uplink 2"]
-            group = find("/DC0/network/mcpDPG").config
-            assert group.defaultPortConfig.vlan.vlanId == 43
+        find = si.content.searchIndex.FindByInventoryPath
+        config = find("/DC0/network/mcpDVS").config
+        # vcsim 0.56.2 accepts ReconfigureDvs but retains the creation MTU.
+        assert config.maxMtu in (1550, 1600), config.maxMtu
+        assert config.uplinkPortPolicy.uplinkPortName == ["Uplink 1", "Uplink 2"]
+        group = find("/DC0/network/mcpDPG").config
+        assert group.defaultPortConfig.vlan.vlanId == 43
         await exercise_placement(client, call, listed)
         ova = str(directory / "smoke.ova")
         try:
@@ -426,8 +431,14 @@ async def exercise(directory, env, server):
         networks = {item["Name"]: "VM Network" for item in spec["NetworkMapping"]}
         await transfer("ova_import", source=ova, vm_name="McpImport", networks=networks, **place)
         await call("vm_info", vm="McpImport")
-        setup_env = {**env, "GOVC_TLS_CA_CERTS":str(directory / "cert.pem")}
-        subprocess.run([env["VSPHERE_GOVC"], "library.create", "-ds=LocalDS_0", "McpLibrary"], env=setup_env, check=True)
+        sys.path.insert(0, str(ROOT / "server"))
+        import backend
+        from library_fixture import create_library
+        with patch.dict(os.environ, dict(env, GOVC_TLS_CA_CERTS=str(directory / "cert.pem")), clear=True):
+            try:
+                create_library("McpLibrary", "/DC0/datastore/LocalDS_0")
+            finally:
+                backend.sessions.close()
         await transfer("library_upload", library="McpLibrary", item="upload", source=ova)
         assert "/McpLibrary" in await call("library_list")
         assert "/McpLibrary/upload" in await call("library_list", path="/McpLibrary")
@@ -440,7 +451,6 @@ async def exercise(directory, env, server):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--govc", required=True)
     parser.add_argument("--vcsim", required=True)
     parser.add_argument("--server", type=Path, help="Override the normal plugin manifest entry point.")
     args = parser.parse_args()
@@ -452,10 +462,9 @@ def main():
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         address = f"127.0.0.1:{port}"
-        env = {k:v for k,v in os.environ.items() if not k.startswith("GOVC_")}
+        env = {k:v for k,v in os.environ.items() if not k.startswith(("GOVC_", "VCENTER_", "VSPHERE_"))}
         env.update(GOVC_URL="https://" + address + "/sdk", GOVC_USERNAME="user", GOVC_PASSWORD="pass",
-                   VSPHERE_CONFIG_DIR=str(directory/"profile"), GOVC_PERSIST_SESSION="false",
-                   VSPHERE_GOVC=args.govc, GOVC_DATACENTER="DC0", GOVC_DATASTORE="LocalDS_0")
+                   VSPHERE_CONFIG_DIR=str(directory/"profile"), GOVC_DATACENTER="DC0")
         subprocess.run([sys.executable, str(Path(__file__).with_name("iso_placement.py"))], env=env, check=True)
         with subprocess.Popen([args.vcsim, "-l", address, "-api-version", "9.0.0.0", "-ds", "2", "-tlscert", str(directory/"cert.pem"),
                                "-tlskey", str(directory/"key.pem")], cwd=directory,
@@ -467,7 +476,16 @@ def main():
                             break
                     except OSError:
                         time.sleep(.1)
-                asyncio.run(exercise(directory, env, args.server))
+                context = ssl.create_default_context(cafile=str(directory / "cert.pem"))
+                with SmartConnection(host="127.0.0.1", port=port, user="user", pwd="pass", sslContext=context) as si:
+                    def upload(store, path):
+                        query = urlencode(dict(dcPath="DC0", dsName=store))
+                        url = f"https://{address}/folder/{quote(path)}?{query}"
+                        req = Request(url, b"media fixture", {"Cookie": si._stub.cookie}, method="PUT")
+                        with urlopen(req, context=context):
+                            pass
+
+                    asyncio.run(exercise(si, upload, directory, env, args.server))
                 asyncio.run(exercise_console_capture())
                 asyncio.run(exercise_vm_lifecycle())
             finally:

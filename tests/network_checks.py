@@ -49,6 +49,7 @@ class NetworkTests(unittest.TestCase):
         net.standard_switch_create("host-1", "test", 1700, "vmnic1")
         created = system.AddVirtualSwitch.call_args.kwargs["spec"]
         self.assertEqual(created.bridge.nicDevice, ["vmnic1"])
+        self.assertEqual(created.numPorts, 128)  # ESXi rejects the SDK default of zero.
         self.assertEqual(created.mtu, 1700)
         net.standard_switch_edit("host-1", "lab", 1600)
         self.assertEqual((switch.numPorts, switch.mtu, switch.bridge.nicDevice), (64, 1600, ["vmnic1"]))

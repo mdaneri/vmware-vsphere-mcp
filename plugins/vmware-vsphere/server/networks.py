@@ -110,7 +110,7 @@ def standard_switch_create(host: str, switch: str, mtu: Mtu = 1500, spare_nic: s
     """Create a host standard switch, optionally with a dedicated physical uplink."""
     with session() as si:
         system = _system(si, host)
-        spec = vim.host.VirtualSwitch.Specification(mtu=mtu)
+        spec = vim.host.VirtualSwitch.Specification(numPorts=128, mtu=mtu)
         if spare_nic is not None:
             _check_nics(system.networkInfo, [spare_nic])
             spec.bridge = vim.host.VirtualSwitch.BondBridge(nicDevice=[spare_nic])

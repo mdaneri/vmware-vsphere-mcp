@@ -110,7 +110,7 @@ The simulator test starts its own TLS-enabled vcsim, exercises approval and reje
 
 Console screenshot tests verify powered-off and missing VM errors against vcsim. MCP fixtures cover successful image transport and permission failures because vcsim does not serve console images.
 
-The networking checks compare standard networking before and after cleanup and read back distributed uplinks and VLANs. vcsim 0.56.2 lacks `UpdatePortGroup` and accepts distributed MTU edits without applying them. Use a disposable live lab to verify standard port group edits, effective switch MTUs, distributed host membership and physical NIC changes. Use only spare NICs isolated from management traffic. The earlier live results predate this networking migration.
+The networking checks compare standard networking before and after cleanup and read back distributed uplinks and VLANs. vcsim 0.56.2 lacks `UpdatePortGroup` and accepts distributed MTU edits without applying them. On vCenter 9.1.1 build 25712839, live MCP checks verified isolated standard and distributed switch creation, MTU changes, port group VLAN changes, distributed host membership and cleanup with no physical uplinks. Physical NIC changes remain unverified and require spare NICs isolated from management traffic.
 
 ```powershell
 uv run --locked --project plugins/vmware-vsphere/server python tests/simulator.py --govc C:/tools/govc.exe --vcsim C:/tools/vcsim.exe

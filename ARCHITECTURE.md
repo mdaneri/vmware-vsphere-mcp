@@ -1,6 +1,6 @@
 # VMware vSphere plugin architecture
 
-**Version 0.1.4 requires `govc`.** The migration will move vCenter management into the Python MCP server and remove the CLI from installation, runtime, and tests. The [migration tracker](https://github.com/mdaneri/vmware-vsphere-mcp/issues/16) records progress. For current prerequisites, see [Install](README.md#install).
+**Version 0.1.5 requires `govc`.** The migration will move vCenter management into the Python MCP server and remove the CLI from installation, runtime, and tests. The [migration tracker](https://github.com/mdaneri/vmware-vsphere-mcp/issues/16) records progress. For current prerequisites, see [Install](README.md#install).
 
 ## Current session management
 

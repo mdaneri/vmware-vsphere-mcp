@@ -1,0 +1,10 @@
+{
+  "name": "vmware-vsphere",
+  "version": "0.2.0",
+  "description": "Operate vCenter VMs, standard and distributed networks, OVA transfers and Content Library items.",
+  "author": {
+    "name": "mdaneri"
+  },
+  "homepage": "https://github.com/mdaneri/vmware-vsphere-mcp",
+  "repository": "https://github.com/mdaneri/vmware-vsphere-mcp"
+}

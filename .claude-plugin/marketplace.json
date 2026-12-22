@@ -1,0 +1,14 @@
+{
+  "name": "vsphere-local",
+  "description": "Local VMware vCenter tools for Claude Code.",
+  "owner": {
+    "name": "mdaneri"
+  },
+  "plugins": [
+    {
+      "name": "vmware-vsphere",
+      "source": "./plugins/vmware-vsphere",
+      "description": "Operate vCenter VMs, standard and distributed networks, OVA transfers and Content Library items."
+    }
+  ]
+}

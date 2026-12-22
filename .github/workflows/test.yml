@@ -20,6 +20,8 @@ jobs:
         run: python tests/native_only.py
       - name: Install locked server dependencies
         run: uv sync --locked --project plugins/vmware-vsphere/server --python 3.13
+      - name: Compare Claude Code and Desktop tool schemas with Codex
+        run: uv run --locked --project plugins/vmware-vsphere/server python tests/claude.py
       - name: Verify network selection and configuration changes
         run: uv run --locked --project plugins/vmware-vsphere/server python tests/network_checks.py
       - name: Verify shared vCenter sessions

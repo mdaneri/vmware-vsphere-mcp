@@ -1,0 +1,23 @@
+{
+  "manifest_version": "0.3",
+  "name": "vmware-vsphere",
+  "version": "0.2.0",
+  "description": "Operate vCenter VMs, standard and distributed networks, OVA transfers and Content Library items.",
+  "author": {
+    "name": "mdaneri"
+  },
+  "homepage": "https://github.com/mdaneri/vmware-vsphere-mcp",
+  "display_name": "VMware vSphere",
+  "icon": "assets/icon.png",
+  "long_description": "Independent local integration for VMware vCenter. Install uv on PATH and configure your local vSphere profile before connecting. Tools can modify infrastructure using your vCenter permissions.",
+  "server": {
+    "type": "node",
+    "entry_point": "server/launch.cjs",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server/launch.cjs"
+      ]
+    }
+  }
+}

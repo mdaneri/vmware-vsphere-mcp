@@ -1,12 +1,20 @@
 # VMware vSphere plugin
 
-A local Codex plugin for vCenter VM lifecycle and hardware, standard and distributed networking, OVA files, and Content Library appliances. The first release targets vCenter 9.1. It uses shared vSphere APIs for intended 9.0 compatibility. Live results are specific to the tested build; 8.x compatibility is unverified.
+![VMware vSphere server stack](plugins/vmware-vsphere/assets/icon.svg)
+
+[![OpenAI Codex](https://img.shields.io/badge/OpenAI-Codex-412991)](#use-in-codex)
+[![Claude Code](https://img.shields.io/badge/Claude-Code-D97757)](#use-in-claude-code)
+[![Claude Desktop](https://img.shields.io/badge/Claude-Desktop-D97757)](#use-in-claude-desktop)
+
+An independent local MCP plugin for Codex, Claude Code and Claude Desktop. Manage vCenter VM lifecycle and hardware, standard and distributed networking, OVA files and Content Library appliances. The first release targets vCenter 9.1. It uses shared vSphere APIs for intended 9.0 compatibility. Live results are specific to the tested build; 8.x compatibility is unverified.
 
 See the [architecture](ARCHITECTURE.md) for how the plugin connects to vCenter using pyVmomi and REST. The [version history](VERSIONS.md) lists changes by release.
 
 ## Install
 
 Install Node.js and uv. uv provisions the Python runtime and locked dependencies on first launch. The plugin runs without `govc`. The supported `GOVC_*` connection variables below are compatibility aliases for the native clients.
+
+## Use in Codex
 
 Register the public marketplace and install the plugin. For a local development checkout, use `.` as the marketplace source.
 
@@ -16,6 +24,29 @@ codex plugin add vmware-vsphere@vsphere-local
 ```
 
 Select VMware vSphere in a new Codex task and ask for the connection status and datacenter inventory. The plugin exposes individual typed tools. Use the tool list for current schemas.
+
+## Use in Claude Code
+
+From this checkout, run `claude --plugin-dir ./plugins/vmware-vsphere` to try the plugin for one session. To install from GitHub, run the following commands.
+
+```shell
+claude plugin marketplace add mdaneri/vmware-vsphere-mcp
+claude plugin install vmware-vsphere@vsphere-local
+```
+
+Start a new session and check `/mcp` for the vSphere server. The plugin includes the `manage-vsphere` skill.
+
+## Use in Claude Desktop
+
+Build the extension from a Git checkout with Python 3.11 or later.
+
+```shell
+python packaging/build_desktop.py
+```
+
+Open the generated `.mcpb` file in `dist/` with Claude Desktop. Review the local extension permissions before installing. The bundle is unsigned. It includes the server and dependency lockfile. Make sure Claude Desktop can find `uv` on its PATH and restart the app after changing PATH.
+
+Both Claude clients use the same [local profile](#connect) as Codex. Configure it from the checkout, then ask Claude to check connection status and list datacenters. Only grant the vCenter privileges you want the client to use.
 
 ## Connect
 

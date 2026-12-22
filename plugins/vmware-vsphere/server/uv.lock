@@ -899,7 +899,7 @@ wheels = [
 
 [[package]]
 name = "vmware-vsphere-mcp"
-version = "0.1.11"
+version = "0.2.0"
 source = { virtual = "." }
 dependencies = [
     { name = "cryptography" },

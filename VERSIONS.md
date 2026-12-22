@@ -1,5 +1,10 @@
 # Version history
 
+## 0.2.0
+
+- Added a Claude Code marketplace and a buildable Claude Desktop extension. Both use the same local profile, launcher and tools as Codex.
+- Added a vSphere server stack logo in SVG and PNG formats.
+
 ## 0.1.11
 
 - Console screenshots now report the VM console privilege to check when vCenter returns HTTP 401 while the SOAP session is still active. Expired sessions still refresh once.

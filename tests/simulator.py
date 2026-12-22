@@ -276,7 +276,7 @@ async def exercise(directory, env, server):
             try:
                 return await call(tool, **args)
             except RuntimeError as exc:
-                if f"does not implement: {method}" not in str(exc):
+                if "vmodl.fault.MethodNotFound" not in str(exc):
                     raise
                 print("Simulator lacks", method, flush=True)
 
@@ -370,16 +370,45 @@ async def exercise(directory, env, server):
         await call("disk_detach", vm=vm, device=disks[-1])
         assert disks[-1] not in await call("vm_devices", vm=vm)
         host = "/DC0/host/DC0_C0/DC0_C0_H0"
-        await call("host_networks", host=host)
+        async def standard_state():
+            result = json.loads(await call("host_networks", host=host))
+            switches = json.loads(result["switches"])["vswitch"]
+            groups = json.loads(result["port_groups"])["portgroup"]
+            return ({item["name"]: item for item in switches},
+                    {item["spec"]["name"]: item["spec"] for item in groups})
+
+        before = await standard_state()
+        assert "Management Network" in before[1]
+        for tool, args in [("standard_switch_create", dict(host=host, switch="invalid", mtu=9001)),
+                           ("distributed_portgroup_edit", dict(group="invalid", vlan=4095))]:
+            error = await client.call_tool(tool, args)
+            assert error.isError and "validation" in error.content[0].text.lower()
         await call("standard_switch_create", host=host, switch="mcpStd")
         await call("standard_portgroup", host=host, switch="mcpStd", group="mcpPG", vlan=42, action="create")
+        switches, groups = await standard_state()
+        assert "mcpStd" in switches
+        assert groups["mcpPG"]["vlanId"] == 42 and groups["mcpPG"]["vswitchName"] == "mcpStd"
         await simulator_optional("standard_portgroup", "UpdatePortGroup", host=host, group="mcpPG", vlan=43, action="edit")
         await call("standard_portgroup", host=host, group="mcpPG", action="remove")
         await call("standard_switch_remove", host=host, switch="mcpStd")
-        await call("distributed_switch_create", switch="mcpDVS")
+        assert await standard_state() == before
+        await call("distributed_switch_create", switch="mcpDVS", mtu=1550)
         await call("distributed_switch_edit", switch="mcpDVS", mtu=1600)
         await call("distributed_portgroup_create", switch="mcpDVS", group="mcpDPG", vlan=42)
         await call("distributed_portgroup_edit", group="mcpDPG", vlan=43)
+        from pyVim.connect import SmartConnection
+        import ssl
+        from urllib.parse import urlsplit
+        context = ssl.create_default_context(cafile=str(directory / "cert.pem"))
+        with SmartConnection(host="127.0.0.1", port=urlsplit(env["GOVC_URL"]).port,
+                             user="user", pwd="pass", sslContext=context) as si:
+            find = si.content.searchIndex.FindByInventoryPath
+            config = find("/DC0/network/mcpDVS").config
+            # vcsim 0.56.2 accepts ReconfigureDvs but retains the creation MTU.
+            assert config.maxMtu in (1550, 1600), config.maxMtu
+            assert config.uplinkPortPolicy.uplinkPortName == ["Uplink 1", "Uplink 2"]
+            group = find("/DC0/network/mcpDPG").config
+            assert group.defaultPortConfig.vlan.vlanId == 43
         await exercise_placement(client, call, listed)
         ova = str(directory / "smoke.ova")
         try:

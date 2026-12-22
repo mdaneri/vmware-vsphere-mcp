@@ -18,6 +18,8 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - name: Install locked server dependencies
         run: uv sync --locked --project plugins/vmware-vsphere/server --python 3.13
+      - name: Verify network selection and configuration changes
+        run: uv run --locked --project plugins/vmware-vsphere/server python tests/network_checks.py
       - name: Verify shared vCenter sessions
         run: uv run --locked --project plugins/vmware-vsphere/server python tests/session_lifecycle.py
       - name: Verify Content Library REST operations

@@ -113,7 +113,7 @@ class Lifecycle(unittest.TestCase):
         self.assertNotIn("soap", self.pool.clients)
 
     def test_no_resubmission_after_lost_task_response(self):
-        with patch.object(networks.vim, "DistributedVirtualSwitch") as switch:
+        with patch.object(networks, "_resolve") as switch:
             submit = switch.return_value.Destroy_Task
             for error in (vim.fault.NotAuthenticated(), TimeoutError("secret")):
                 task = Mock()

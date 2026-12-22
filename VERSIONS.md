@@ -1,5 +1,9 @@
 # Version history
 
+## 0.1.9
+
+Host network inspection and standard and distributed switch and port group management now use shared pyVmomi sessions. Networking commands select objects within the configured datacenter and report conflicting distributed configuration changes without replaying writes. The simulator setup still uses `govc`.
+
 ## 0.1.8
 
 Content Library listing, OVA upload, VM capture and deployment now use shared vCenter sessions and the Automation REST API. Interrupted jobs check remote state before reporting their outcome. Check the target before retrying any job with an unknown outcome. Other tool families still require `govc`.

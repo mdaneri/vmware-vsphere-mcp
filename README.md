@@ -108,6 +108,8 @@ Program arguments are encoded for POSIX shells or Windows executables using stan
 
 GitHub Actions runs the simulator and a native credential-store round trip on Windows, macOS and Linux. CI uses disposable credentials and an isolated simulator, and requires no lab secrets. Live verification on vCenter 9.1.1.0 build 25712839 covered inventory, VM creation and power, hardware changes, snapshots, full clones, standard and distributed switching, OVA file export and reimport, and both upload and VM capture followed by Content Library deployment.
 
+The Content Library fixtures cover the current REST binding, interrupted uploads and uncertain write outcomes. The simulator exercises the legacy REST binding. Live REST verification on vCenter 9.1.1 build 25712839 covered listing, upload, capture and deployment of both items.
+
 The OVA test uses pyVmomi fixtures and loopback HTTPS for disk export and reimport. The simulator lacks `ExportVm`, so its import test uses a local descriptor.
 
 The simulator test starts its own TLS-enabled vcsim, exercises approval and rejection over MCP, and checks VM, network, OVA import and library workflows. It verifies Guest Operations readiness for VMs without VMware Tools. SDK and loopback HTTPS fixtures cover guest authentication, file transfers and process operations because the simulator fixture has no guest OS.
@@ -117,6 +119,7 @@ Console screenshot tests verify powered-off and missing VM errors against vcsim.
 The networking checks compare standard networking before and after cleanup and read back distributed uplinks and VLANs. vcsim 0.56.2 lacks `UpdatePortGroup` and accepts distributed MTU edits without applying them. On vCenter 9.1.1 build 25712839, live MCP checks verified isolated standard and distributed switch creation, MTU changes, port group VLAN changes, distributed host membership and cleanup with no physical uplinks. Physical NIC changes remain unverified and require spare NICs isolated from management traffic.
 
 ```powershell
+uv run --locked --project plugins/vmware-vsphere/server python tests/content_library_rest.py
 uv run --locked --project plugins/vmware-vsphere/server python tests/ova_transfers.py
 uv run --locked --project plugins/vmware-vsphere/server python tests/simulator.py --govc C:/tools/govc.exe --vcsim C:/tools/vcsim.exe
 uv run --locked --project plugins/vmware-vsphere/server python tests/guest_operations.py

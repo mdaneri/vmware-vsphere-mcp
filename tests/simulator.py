@@ -429,7 +429,9 @@ async def exercise(directory, env, server):
         setup_env = {**env, "GOVC_TLS_CA_CERTS":str(directory / "cert.pem")}
         subprocess.run([env["VSPHERE_GOVC"], "library.create", "-ds=LocalDS_0", "McpLibrary"], env=setup_env, check=True)
         await transfer("library_upload", library="McpLibrary", item="upload", source=ova)
-        assert "upload" in await call("library_list", path="/McpLibrary")
+        assert "/McpLibrary" in await call("library_list")
+        assert "/McpLibrary/upload" in await call("library_list", path="/McpLibrary")
+        assert ".ovf" in await call("library_list", path="/McpLibrary/upload")
         await transfer("library_deploy", item_path="/McpLibrary/upload", vm_name="McpLibraryVM", networks=networks, **place)
         await call("vm_info", vm="McpLibraryVM")
         await transfer("library_capture", library="McpLibrary", vm=vm, item="capture")

@@ -19,6 +19,7 @@ def build():
     if "server/main.py" not in sources:
         raise RuntimeError("Build from a Git checkout containing the vSphere server")
     with ZipFile(output, "w", compression=ZIP_DEFLATED) as bundle:
+        bundle.write(ROOT / "LICENSE", "LICENSE")
         bundle.write(MANIFEST, "manifest.json")
         for name in ("assets/icon.png", "server/launch.cjs", "server/uv.lock", "server/pyproject.toml"):
             bundle.write(PLUGIN / name, name)

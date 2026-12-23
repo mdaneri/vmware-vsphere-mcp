@@ -4,10 +4,9 @@ from copy import copy
 import re
 from typing import Literal
 
-from mcp.types import ToolAnnotations
 from pyVmomi import vim, vmodl
 
-from backend import mcp, safe, session
+from backend import READ_ONLY, SET_STATE, mcp, safe, session
 from sessions import SessionError, execute, verify_write, wait_task
 
 BootOptions = vim.vm.BootOptions
@@ -118,7 +117,7 @@ def _boot_order(vm_selector, order):
                                       for selector, (_, label) in devices.items()]}
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(annotations=READ_ONLY)
 async def vm_boot_order(vm: str) -> dict:
     """Read the configured boot order, power state, and available boot devices for one VM.
 
@@ -128,7 +127,7 @@ async def vm_boot_order(vm: str) -> dict:
     return await asyncio.to_thread(boot_order, safe(vm))
 
 
-@mcp.tool()
+@mcp.tool(annotations=SET_STATE)
 async def vm_boot_order_change(vm: str, action: Literal["set", "reset"], order: list[str] | None = None) -> dict:
     """Set or reset the boot order of a powered-off VM and return the resulting order.
 

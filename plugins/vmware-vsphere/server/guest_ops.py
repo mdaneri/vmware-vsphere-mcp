@@ -6,12 +6,11 @@ from contextlib import contextmanager
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Annotated
 
-from mcp.types import ToolAnnotations
 from pydantic import Field
 from pyVmomi import vim, vmodl
 
 import guest_credentials
-from backend import endpoint, session, worker_tool
+from backend import MUTATE, READ_ONLY, endpoint, session, worker_tool
 from sessions import sdk, SessionError
 from guest_transfer import GuestError, chunks, local_path, receive, transfer, upload_source
 
@@ -20,7 +19,6 @@ Reference = Annotated[str, Field(pattern=f"^{guest_credentials.REFERENCE_PATTERN
 Pid = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
 Offset = Annotated[int, Field(ge=0, le=2**31 - 1)]
 PageSize = Annotated[int, Field(ge=1, le=1000)]
-READ_ONLY = ToolAnnotations(readOnlyHint=True)
 
 
 @contextmanager
@@ -152,7 +150,7 @@ def guest_file_list(vm_id: VmId, credential_ref: Reference, path: str,
                 "next_offset": offset + len(entries) if page.remaining and entries else None}
 
 
-@worker_tool()
+@worker_tool(annotations=MUTATE)
 @sdk()
 def guest_file_upload(vm_id: VmId, credential_ref: Reference, source: str, destination: str,
                       overwrite: bool = False):
@@ -167,7 +165,7 @@ def guest_file_upload(vm_id: VmId, credential_ref: Reference, source: str, desti
                 return {"vm_id": vm_id, "size_bytes": size}
 
 
-@worker_tool()
+@worker_tool(annotations=MUTATE)
 @sdk()
 def guest_file_download(vm_id: VmId, credential_ref: Reference, source: str, destination: str,
                         overwrite: bool = False):
@@ -196,7 +194,7 @@ def guest_process_list(vm_id: VmId, credential_ref: Reference, pid: Pid | None =
         } for row in rows]}
 
 
-@worker_tool()
+@worker_tool(annotations=MUTATE)
 @sdk()
 def guest_process_start(vm_id: VmId, credential_ref: Reference, program: str, arguments: list[str],
                         working_directory: str | None = None):
@@ -220,7 +218,7 @@ def guest_process_start(vm_id: VmId, credential_ref: Reference, program: str, ar
         return {"vm_id": vm_id, "pid": pid}
 
 
-@worker_tool()
+@worker_tool(annotations=MUTATE)
 @sdk()
 def guest_process_stop(vm_id: VmId, credential_ref: Reference, pid: Pid):
     """Terminate one explicitly selected guest PID."""

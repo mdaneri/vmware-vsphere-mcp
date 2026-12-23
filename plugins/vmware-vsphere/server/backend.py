@@ -4,7 +4,17 @@ from contextlib import asynccontextmanager
 from functools import wraps
 
 from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
 from sessions import SessionError, Sessions, endpoint
+
+# Advertise the effects of the entire tool, including optional overwrite and
+# removal paths. Only job_status is confined to the in-memory job table.
+READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
+LOCAL_READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+CREATE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True)
+# Reapplying an absolute setting has no further effect, even if the API rejects a repeat.
+SET_STATE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=True)
+MUTATE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True)
 
 sessions = Sessions()
 

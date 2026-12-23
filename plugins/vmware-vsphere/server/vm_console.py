@@ -10,11 +10,10 @@ from threading import Event
 from urllib.parse import urlencode
 
 from mcp.server.fastmcp import Image
-from mcp.types import ToolAnnotations
 from PIL import Image as Pillow
 from pyVmomi import vim, vmodl
 
-from backend import mcp, safe, session
+from backend import READ_ONLY, mcp, safe, session
 from inventory import collect, resolve
 from sessions import Expired, SessionError, endpoint, sdk
 
@@ -134,7 +133,7 @@ def capture(path, deadline):
             raise SessionError("Check vCenter TLS trust with certificate_review.") from None
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True), structured_output=False)
+@mcp.tool(annotations=READ_ONLY, structured_output=False)
 async def vm_console_screenshot(vm: str) -> Image:
     """Return a PNG screenshot of one powered-on VM's console.
 

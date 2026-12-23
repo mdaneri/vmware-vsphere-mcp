@@ -2,12 +2,11 @@ import json
 import re
 from typing import Annotated, Literal
 
-from mcp.types import ToolAnnotations
 from pyVmomi import vim
 from pydantic import Field
 
 from inventory import configured_dc, descendants, json_value, resolve, unique
-from backend import name, safe, session, worker_tool
+from backend import CREATE, MUTATE, READ_ONLY, SET_STATE, name, safe, session, worker_tool
 from sessions import SessionError, sdk, wait_task
 
 Vlan = Annotated[int, Field(ge=0, le=4094)]
@@ -44,7 +43,7 @@ def _system(si, host, *, by_id=False):
     return _resolve(si, host, vim.HostSystem, by_id=by_id).configManager.networkSystem
 
 
-@worker_tool()
+@worker_tool(annotations=READ_ONLY)
 @sdk(read=True)
 def host_networks(host: str):
     """Inspect the host's standard virtual switches and port groups."""
@@ -70,7 +69,7 @@ def describe_host_placement(host):
     }
 
 
-@worker_tool(annotations=ToolAnnotations(readOnlyHint=True))
+@worker_tool(annotations=READ_ONLY)
 @sdk(read=True)
 def host_placement(host: str) -> dict:
     """Read an ESXi host's connection and maintenance state and vSphere network inventory.
@@ -104,7 +103,7 @@ def _switch(info, switch):
     raise SessionError("Standard switch does not exist on this host.")
 
 
-@worker_tool()
+@worker_tool(annotations=CREATE)
 @sdk()
 def standard_switch_create(host: str, switch: str, mtu: Mtu = 1500, spare_nic: str | None = None):
     """Create a host standard switch, optionally with a dedicated physical uplink."""
@@ -118,7 +117,7 @@ def standard_switch_create(host: str, switch: str, mtu: Mtu = 1500, spare_nic: s
     return "Completed"
 
 
-@worker_tool()
+@worker_tool(annotations=SET_STATE)
 @sdk()
 def standard_switch_edit(host_id: str, switch: str, mtu: Mtu | None = None, uplinks: list[str] | None = None):
     """Edit MTU or replace the complete uplink list. host_id is a HostSystem ID such as host-123."""
@@ -137,7 +136,7 @@ def standard_switch_edit(host_id: str, switch: str, mtu: Mtu | None = None, upli
     return "Updated"
 
 
-@worker_tool()
+@worker_tool(annotations=MUTATE)
 @sdk()
 def standard_switch_remove(host: str, switch: str):
     """Remove a standard switch from one host."""
@@ -146,7 +145,7 @@ def standard_switch_remove(host: str, switch: str):
     return "Completed"
 
 
-@worker_tool()
+@worker_tool(annotations=MUTATE)
 @sdk()
 def standard_portgroup(host: str, group: str, action: Literal["create", "edit", "remove"],
                              switch: str | None = None, vlan: Vlan | None = None):
@@ -176,7 +175,7 @@ def standard_portgroup(host: str, group: str, action: Literal["create", "edit", 
     return "Completed"
 
 
-@worker_tool()
+@worker_tool(annotations=CREATE)
 @sdk()
 def distributed_switch_create(switch: str, mtu: Mtu = 1500, uplink_count: Annotated[int, Field(ge=1)] = 2):
     """Create a distributed switch in the configured datacenter."""
@@ -189,7 +188,7 @@ def distributed_switch_create(switch: str, mtu: Mtu = 1500, uplink_count: Annota
     return "Completed"
 
 
-@worker_tool()
+@worker_tool(annotations=SET_STATE)
 @sdk()
 def distributed_switch_edit(switch: str, mtu: Mtu):
     """Change distributed switch MTU."""
@@ -200,7 +199,7 @@ def distributed_switch_edit(switch: str, mtu: Mtu):
     return "Completed"
 
 
-@worker_tool()
+@worker_tool(annotations=MUTATE)
 @sdk()
 def distributed_switch_host(switch_id: str, host_id: str, action: Literal["add", "edit", "remove"], uplinks: list[str] | None = None):
     """Set host membership; an explicit uplinks list supplies the complete physical NIC backing."""
@@ -218,7 +217,7 @@ def distributed_switch_host(switch_id: str, host_id: str, action: Literal["add",
     return "Updated"
 
 
-@worker_tool()
+@worker_tool(annotations=CREATE)
 @sdk()
 def distributed_portgroup_create(switch: str, group: str, vlan: Vlan = 0):
     """Create a distributed port group with a VLAN."""
@@ -234,7 +233,7 @@ def _vlan_settings(vlan):
     return DVS.VmwarePortConfigPolicy(vlan=DVS.VlanIdSpec(inherited=False, vlanId=vlan))
 
 
-@worker_tool()
+@worker_tool(annotations=SET_STATE)
 @sdk()
 def distributed_portgroup_edit(group: str, vlan: Vlan):
     """Set a distributed port group's VLAN."""
@@ -246,7 +245,7 @@ def distributed_portgroup_edit(group: str, vlan: Vlan):
     return "Completed"
 
 
-@worker_tool()
+@worker_tool(annotations=MUTATE)
 @sdk()
 def distributed_network_remove(kind: Literal["switch", "portgroup"], object_id: str):
     """Destroy exactly one distributed switch or distributed port group by managed object ID."""

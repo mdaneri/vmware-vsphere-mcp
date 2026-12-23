@@ -1,5 +1,10 @@
 # Version history
 
+## 0.2.1
+
+- All 52 MCP tools now report explicit read-only, destructive, idempotent and open-world hints to clients.
+- Added the MIT license to the repository and Claude Desktop bundle, and linked the M8ven score from the README.
+
 ## 0.2.0
 
 - Added a Claude Code marketplace and a buildable Claude Desktop extension. Both use the same local profile, launcher and tools as Codex.

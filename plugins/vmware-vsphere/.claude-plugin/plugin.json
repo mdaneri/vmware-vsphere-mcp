@@ -1,6 +1,7 @@
 {
   "name": "vmware-vsphere",
-  "version": "0.2.0",
+  "version": "0.2.1",
+  "license": "MIT",
   "description": "Operate vCenter VMs, standard and distributed networks, OVA transfers and Content Library items.",
   "author": {
     "name": "mdaneri"

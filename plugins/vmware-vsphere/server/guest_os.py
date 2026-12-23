@@ -1,10 +1,9 @@
 """Read guest OS choices for VM creation from a placement's environment browser."""
 import asyncio
 
-from mcp.types import ToolAnnotations
 from pyVmomi import vim
 
-from backend import mcp, safe, session
+from backend import READ_ONLY, mcp, safe, session
 from sessions import SessionError, sdk
 
 
@@ -44,7 +43,7 @@ def _list_guest_ids(host, cluster, query):
         return {"placement": identity, "guest_os": guests}
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(annotations=READ_ONLY)
 async def vm_guest_ids(host: str | None = None, cluster: str | None = None, filter: str = "") -> dict:
     """List guest OS IDs for vm_create and their display names for one host or cluster.
 

@@ -8,7 +8,7 @@ from uuid import uuid4
 import content_library as library_api
 import ova_archive
 import ova_transfer
-from backend import mcp
+from backend import CREATE, LOCAL_READ, READ_ONLY, SET_STATE, mcp
 
 jobs = {}
 
@@ -38,7 +38,7 @@ def start(operation: str, work: Callable[[], Awaitable[str]]):
     return {"job_id": key, "state": "running"}
 
 
-@mcp.tool()
+@mcp.tool(annotations=LOCAL_READ)
 async def job_status(job_id: str):
     """Read transfer state and final result or diagnostic for the current server session."""
     record = jobs[job_id]
@@ -47,7 +47,7 @@ async def job_status(job_id: str):
     return {k:v for k,v in record.items() if k != "task"}
 
 
-@mcp.tool()
+@mcp.tool(annotations=SET_STATE)
 async def job_cancel(job_id: str):
     """Stop a local transfer worker. Check vCenter for tasks that already reached the server."""
     task = jobs[job_id]["task"]
@@ -65,7 +65,7 @@ def ova_path(value: str, existing=True):
     return path
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def ova_inspect(source: str):
     """Read the OVF deployment specification, including source networks and properties."""
     return await asyncio.to_thread(ova_archive.inspect, ova_path(source))
@@ -87,7 +87,7 @@ async def native_transfer(operation, *args):
             raise asyncio.CancelledError from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def ova_import(source: str, vm_name: str, datastore: str, pool: str, folder: str,
                      networks: dict[str,str], properties: dict[str,str] | None = None):
     """Start an OVA import. Map descriptor network names to destination port groups."""
@@ -96,7 +96,7 @@ async def ova_import(source: str, vm_name: str, datastore: str, pool: str, folde
         ova_transfer.import_ova, src, vm_name, datastore, pool, folder, networks, properties or {}))
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def ova_export(vm: str, destination: str):
     """Export a VM as a single OVA file. Destination must be new; existing files are preserved."""
     target = ova_path(destination, existing=False)
@@ -106,26 +106,26 @@ async def ova_export(vm: str, destination: str):
     return start("ova_export", lambda: native_transfer(ova_transfer.export_ova, vm, target))
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 async def library_list(path: str | None = None):
     """List libraries, items in a library, or files in an item."""
     return await asyncio.to_thread(library_api.run, library_api.list_path, path)
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def library_upload(library: str, source: str, item: str):
     """Create an appliance item in a library from a local or network-share OVA."""
     src = ova_path(source)
     return start("library_upload", lambda: native_transfer(library_api.transfer, library_api.upload, library, item, src))
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def library_capture(library: str, vm: str, item: str):
     """Capture a VM as an OVF item in the specified library."""
     return start("library_capture", lambda: native_transfer(library_api.transfer, library_api.capture, library, item, vm))
 
 
-@mcp.tool()
+@mcp.tool(annotations=CREATE)
 async def library_deploy(item_path: str, vm_name: str, datastore: str, pool: str, folder: str,
                          networks: dict[str,str], properties: dict[str,str] | None = None):
     """Deploy an OVF library item by /library/item path with placement and network mappings."""

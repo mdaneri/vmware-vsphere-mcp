@@ -4,11 +4,10 @@ import posixpath
 import re
 from typing import Annotated
 
-from mcp.types import ToolAnnotations
 from pydantic import Field
 from pyVmomi import vim, vmodl
 
-from backend import mcp, session, worker_tool
+from backend import READ_ONLY, mcp, session, worker_tool
 from sessions import SessionError, sdk, wait_task
 
 
@@ -52,7 +51,7 @@ def describe_datastore(datastore):
     }
 
 
-@worker_tool(annotations=ToolAnnotations(readOnlyHint=True))
+@worker_tool(annotations=READ_ONLY)
 @sdk(read=True)
 def datastore_info(datastore: str) -> dict:
     """Read capacity, free space and accessibility, including mount and access mode per host.
@@ -121,7 +120,7 @@ def search_datastores(datastores, folder, recursive, extension):
     return results
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(annotations=READ_ONLY)
 async def datastore_list(
     datastores: Annotated[list[str], Field(min_length=1)],
     folder: str = "",

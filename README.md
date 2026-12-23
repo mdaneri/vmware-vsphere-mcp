@@ -2,6 +2,8 @@
 
 ![VMware vSphere server stack](plugins/vmware-vsphere/assets/icon.svg)
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/mdaneri/vmware-vsphere-mcp)](https://m8ven.ai/mcp/mdaneri/vmware-vsphere-mcp?s=readme)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI-Codex-412991)](#use-in-codex)
 [![Claude Code](https://img.shields.io/badge/Claude-Code-D97757)](#use-in-claude-code)
 [![Claude Desktop](https://img.shields.io/badge/Claude-Desktop-D97757)](#use-in-claude-desktop)

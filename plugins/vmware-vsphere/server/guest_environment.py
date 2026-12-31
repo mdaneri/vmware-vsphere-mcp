@@ -60,7 +60,7 @@ def validate_source(bindings, binding):
             values.add(value)
 
 
-def resolve(si, vm, url, reference):
+def resolve(si, vm, url, reference, *, installer_binding=None):
     try:
         path = profile_path().with_name("guest-environments.json")
         raw = path.read_bytes()
@@ -85,6 +85,9 @@ def resolve(si, vm, url, reference):
 
         validate()
         provider = binding.get("provider", "cli")
+        if installer_binding is not None and (
+                raw != installer_binding or provider != "sdk" or binding.get("installer_fields") is not True):
+            raise ValueError
         if provider == "sdk":
             from guest_sdk import lookup
             secret = lookup(environment, variable)

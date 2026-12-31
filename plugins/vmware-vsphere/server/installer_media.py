@@ -82,13 +82,15 @@ def locate(si, vcenter_uuid, datastore_id, write=True):
     return Store(vcenter_uuid, datastore_id, summary.name, summary.url, dc._moId, dc_path, hosts), ds, dc
 
 
-def transfer(si, store, path, size, source=None):
+def transfer(si, store, path, size, source=None, *, deadline=None):
     """No redirects, ambient proxies, alternate authorities or unbounded bodies."""
     server = endpoint()
     context, pin = transfer_tls()
     uri = "/folder/" + quote(canonical(path)) + "?" + urlencode({"dcPath": store.dc_path, "dsName": store.name})
     digest = hashlib.sha256()
-    deadline = time.monotonic() + 900
+    if deadline is None:
+        deadline = time.monotonic() + 900
+    require(time.monotonic() < deadline)
     require(0 < size <= MAX_BYTES)
     with closing(HTTPSConnection(server.hostname, server.port or 443, timeout=30, context=context)) as conn:
         conn.connect()
@@ -115,13 +117,13 @@ def transfer(si, store, path, size, source=None):
     return digest.hexdigest()
 
 
-def readback(si, store, ds, path):
+def readback(si, store, ds, path, *, deadline=None):
     folder = canonical(path).rpartition("/")[0]
     entries = browse(si, ds, store.name, folder, False, "")
     matches = [e for e in entries if e["path"].casefold() == path.casefold()]
     require(len(matches) == 1 and matches[0]["path"] == path and matches[0]["type"] == "file")
     size = matches[0]["size_bytes"]
-    digest = transfer(si, store, path, size)
+    digest = transfer(si, store, path, size, deadline=deadline)
     return Media(store, path, size, digest)
 
 
@@ -168,12 +170,12 @@ def installer_iso_stage(vcenter_uuid: str, datastore_id: str, source: str, sha25
         return dict(details(media), receipt=receipt)
 
 
-def owned(si, receipt):
+def owned(si, receipt, *, deadline=None):
     media = receipts.get(receipt)
     if not media or receipt in pending_deletes:
         raise SessionError("Unknown or expired staging receipt.")
     store, ds, dc = locate(si, media.store.vcenter_uuid, media.store.datastore_id)
-    require(store == media.store and readback(si, store, ds, media.path) == media)
+    require(store == media.store and readback(si, store, ds, media.path, deadline=deadline) == media)
     return media, ds, dc
 
 

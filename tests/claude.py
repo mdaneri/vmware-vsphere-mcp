@@ -84,7 +84,7 @@ async def main():
             return json.loads((plugin / filename).read_bytes())["mcpServers"][code["name"]]
 
         expected = await discover(server("mcp.json"), "${PLUGIN_ROOT}", plugin, profile)
-        assert len(expected) == 67
+        assert len(expected) == 68
         actual = await discover(server(".mcp.json"), "${CLAUDE_PLUGIN_ROOT}", plugin, profile)
         assert actual == expected
         bundled = await discover(manifest["server"]["mcp_config"], "${__dirname}", desktop, profile)

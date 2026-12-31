@@ -250,10 +250,10 @@ async def exercise(si, upload, directory, env, server):
     async with stdio_client(params) as (reader, writer), ClientSession(reader, writer, elicitation_callback=approve_simulator) as client:
         await client.initialize()
         listed = (await client.list_tools()).tools
-        # 0.8.0, serialized using the locked MCP SDK.
+        # 0.9.0, serialized using the locked MCP SDK.
         schemas = {tool.name: [tool.inputSchema, tool.outputSchema] for tool in listed}
         digest = hashlib.sha256(json.dumps(schemas, sort_keys=True).encode()).hexdigest()
-        assert len(listed) == 67 and digest == "631d51ce00df518654f7a0442e5efe44c3294b99656040c86044e0e93fc81f3b", digest
+        assert len(listed) == 68 and digest == "ceb501c50541d32ca39ac6914da609cbfd68aefa309eddba37a7846f518108b7", digest
         print("Discovered", len(listed), "tools", flush=True)
         datastore_tool = next(tool for tool in listed if tool.name == "datastore_list")
         assert datastore_tool.annotations.readOnlyHint is True

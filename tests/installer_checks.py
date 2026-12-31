@@ -409,5 +409,158 @@ class Media(unittest.TestCase):
         self.si.content.fileManager.DeleteDatastoreFile_Task.assert_called_once_with(name=media.backing, datacenter="dc")
 
 
+class MaskedField(unittest.TestCase):
+    def setUp(self):
+        import installer_field as field
+        self.f = field
+        self.expected = installer.Target(vcenter_uuid="vc", build="123", vm_id="vm-1", change_version="2",
+            instance_uuid="instance", bios_uuid="bios", host_id="host-1", power="poweredOn", boot_time="now")
+        self.receipt = "b"*48
+        self.media = iso.Media(iso.Store("vc", "datastore-1", "ds", "url", "dc", "path", ("host-1",)),
+                               "stage/file.iso", 3, "a"*64)
+        context = NS(check_hostname=True, verify_mode=ssl.CERT_REQUIRED)
+        self.si = NS(content=NS(about=ABOUT, searchIndex=Mock()), _stub=NS(schemeArgs={"context": context}))
+        ds = vim.Datastore("datastore-1", self.si._stub)
+        self.drive = D.VirtualCdrom(key=8, backing=D.VirtualCdrom.IsoBackingInfo(
+            fileName=self.media.backing, datastore=ds), connectable=D.VirtualDevice.ConnectInfo(
+            connected=True, startConnected=True, allowGuestControl=False))
+        config = NS(instanceUuid="instance", uuid="bios", hardware=NS(device=[self.drive]),
+                    bootOptions=NS(bootOrder=[vim.vm.BootOptions.BootableCdromDevice()]))
+        self.vm = NS(config=config, _moId="vm-1", guest=NS(toolsRunningStatus="guestToolsNotRunning"),
+                     PutUsbScanCodes=Mock(return_value=4))
+        self.si.content.searchIndex.FindAllByUuid.return_value = [self.vm]
+        self.enterContext(patch.dict(iso.receipts, {self.receipt: self.media}))
+        self.enterContext(patch.dict(iso.attachments, {(self.receipt, "vm-1", "instance", "bios"): 8}))
+        self.enterContext(patch.dict(field.attempts, clear=True))
+        self.enterContext(patch.object(field, "uncertain_boots", set()))
+        self.enterContext(patch.object(field, "session", side_effect=lambda: nullcontext(self.si)))
+        self.enterContext(patch.object(field, "endpoint", return_value=NS(geturl=lambda: "https://vc.invalid")))
+        self.inspect = self.enterContext(patch.object(installer, "inspect", return_value=(self.vm, config, self.expected)))
+        self.owned = self.enterContext(patch.object(iso, "owned", return_value=(self.media, ds, None)))
+        self.real_approve = field.approve
+        self.review = self.enterContext(patch.object(field, "approve"))
+        self.frame = self.enterContext(patch.object(field, "frame", return_value=b"empty"))
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "guest-environments.json"
+        for module in (field, environment):
+            self.enterContext(patch.object(module, "profile_path", return_value=self.path))
+        self.binding = dict(vcenter_uuid="vc", vm_id="vm-1", bios_uuid="bios", instance_uuid="instance",
+            variable="ACCOUNT", username="operator", url="https://vc.invalid", environment_id="a"*26,
+            expires_at="2099-01-01T00:00:00Z", provider="sdk", installer_fields=True)
+        self.path.write_text(json.dumps({"op:test": self.binding}))
+        self.secret = dict(name="ACCOUNT", concealed=True, value="aA0!")
+        self.lookup = self.enterContext(patch.object(guest_sdk, "lookup", return_value=self.secret))
+        self.query = self.enterContext(patch.object(environment, "query"))
+
+    def send(self, **changes):
+        args = dict(expected=self.expected, receipt=self.receipt, sha256=self.media.sha256,
+                    credential_ref="op:test", field="password", authorized=True)
+        return self.f.vm_installer_field(**(args | changes))
+
+    def test_pair_and_encoding(self):
+        self.assertEqual(self.send(), {"delivery": "accepted", "console_effect": "unverified"})
+        events = self.vm.PutUsbScanCodes.call_args.kwargs["spec"].keyEvents
+        self.assertEqual([(e.usbHidCode >> 16, e.modifiers.leftShift) for e in events],
+                         [(4, False), (4, True), (39, False), (30, True)])
+        with self.assertRaises(SessionError):
+            self.send(field="confirmation")
+        self.frame.return_value = b"confirm"
+        self.secret["value"] = "ab12"
+        with self.assertRaises(SessionError):
+            self.send(field="confirmation")
+        self.secret["value"] = "aA0!"
+        self.send(field="confirmation")
+        with self.assertRaises(SessionError):
+            self.send(field="confirmation")
+        self.assertEqual(self.vm.PutUsbScanCodes.call_count, 2)
+        self.assertEqual(self.review.call_count, 2)
+        self.assertNotIn("aA0!", str(self.review.call_args_list))
+
+    def test_reject_before_delivery(self):
+        for changes in (dict(field="confirmation"), dict(field="login"), dict(authorized=1),
+                        dict(sha256="c"*64), dict(receipt="c"*48), dict(credential_ref="test"),
+                        dict(expected=self.expected.model_copy(update={"boot_time": "then"}))):
+            with self.assertRaises(SessionError):
+                self.send(**changes)
+        for change in (dict(provider="cli"), dict(installer_fields=False), dict(vm_id="vm-2")):
+            self.path.write_text(json.dumps({"op:test": self.binding | change}))
+            with self.assertRaises(SessionError):
+                self.send()
+        self.lookup.assert_not_called()
+        self.query.assert_not_called()
+        self.vm.PutUsbScanCodes.assert_not_called()
+
+    def test_stale_or_ambiguous(self):
+        for obj, attr, changed in (
+            (self.vm.guest, "toolsRunningStatus", "guestToolsRunning"),
+            (self.drive.connectable, "connected", False),
+            (self.vm.config.bootOptions, "bootOrder", []),
+            (self.si.content.searchIndex.FindAllByUuid, "return_value", [self.vm, self.vm]),
+            (self.si._stub.schemeArgs["context"], "check_hostname", False),
+            (self.owned, "side_effect", ValueError("synthetic")),
+            (self.review, "side_effect", TimeoutError("synthetic")),
+            (self.frame, "side_effect", [b"empty", b"changed"]),
+            (self.lookup, "side_effect", [self.secret, self.secret | {"value": "synthetic"}]),
+        ):
+            with self.subTest(attr=attr), patch.object(obj, attr, changed), self.assertRaises(SessionError) as error:
+                self.send()
+            self.assertNotIn("synthetic", str(error.exception))
+        self.vm.PutUsbScanCodes.assert_not_called()
+
+    def test_invalid_secret(self):
+        for change in (dict(concealed=False), dict(value="x"*65), dict(value="x\n"), dict(value="é")):
+            self.lookup.return_value = self.secret | change
+            with self.assertRaises(SessionError):
+                self.send()
+        self.review.assert_not_called()
+        self.vm.PutUsbScanCodes.assert_not_called()
+
+    def test_partial_or_transport_error(self):
+        for outcome in (2, ConnectionError("synthetic")):
+            self.f.attempts.clear()
+            self.f.uncertain_boots.clear()
+            put = self.vm.PutUsbScanCodes
+            put.reset_mock()
+            put.side_effect = [outcome]
+            with self.assertRaises(UnknownWrite) as error:
+                self.send()
+            self.assertNotIn("synthetic", str(error.exception))
+            with self.assertRaises(SessionError):
+                self.send()
+            with self.assertRaises(SessionError):
+                self.send(credential_ref="op:other")
+            put.assert_called_once()
+
+    def test_review_transport_fails_closed(self):
+        with patch.object(self.f, "approve", self.real_approve), patch.object(self.f.subprocess, "run",
+                return_value=NS(stdout=b"", returncode=0)) as process, patch.object(
+                self.f.subprocess, "CREATE_NO_WINDOW", 0, create=True), patch.dict(os.environ, SystemRoot="fixture"):
+            with self.assertRaises(SessionError):
+                self.send()
+            process.assert_called_once()
+            self.assertNotIn("aA0!", str(process.call_args))
+            self.vm.PutUsbScanCodes.assert_not_called()
+
+    def test_busy_and_expired_review(self):
+        with iso.lock, self.assertRaises(SessionError):
+            self.send()
+        with installer.keyboard, self.assertRaises(SessionError):
+            self.send()
+        self.lookup.assert_not_called()
+        with patch.object(self.f, "time", NS(monotonic=Mock(side_effect=[0, 121]))), self.assertRaises(SessionError):
+            self.send()
+        self.vm.PutUsbScanCodes.assert_not_called()
+
+    def test_raw_arguments(self):
+        args = dict(expected=self.expected.model_dump(), receipt=self.receipt, sha256=self.media.sha256,
+                    credential_ref="op:test", field="password", authorized=True)
+        handler = main.mcp._mcp_server.request_handlers[types.CallToolRequest]
+        for bad in (dict(password="synthetic"), dict(authorized="true"), dict(field="synthetic")):
+            params = types.CallToolRequestParams(name="vm_installer_field", arguments=args | bad)
+            reply = asyncio.run(handler(types.CallToolRequest(method="tools/call", params=params))).root
+            self.assertTrue(reply.isError)
+            self.assertNotIn("synthetic", str(reply))
+        self.lookup.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

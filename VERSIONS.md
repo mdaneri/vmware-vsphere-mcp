@@ -1,5 +1,9 @@
 # Version history
 
+## 0.9.0
+
+- Add [masked installer fields](INSTALLER.md#masked-installer-fields) for a staged ISO before Tools starts (#48). Each password or confirmation requires a VM-bound Windows SDK alias and local review of the focused empty field. Keep navigation separate and block replay after uncertain delivery.
+
 ## 0.8.0
 
 - Add [prepared Ubuntu template customization](CUSTOMIZATION.md) with redacted shared revision checks, inline LinuxPrep plans, powered-off clones and independent guest status verification (#51).

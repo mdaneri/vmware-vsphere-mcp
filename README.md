@@ -12,7 +12,7 @@ An independent local MCP plugin for Codex, Claude Code and Claude Desktop. Manag
 
 See the [architecture](ARCHITECTURE.md) for how the plugin connects to vCenter using pyVmomi and REST. The [version history](VERSIONS.md) lists changes by release.
 
-See the [installer and isolation guide](INSTALLER.md) for the supported Python Guest Operations guard, VM-bound 1Password Environment references (including the [Windows SDK option](INSTALLER.md#windows-sdk-provider)), verified ISO staging and one-key installer navigation.
+See the [installer and isolation guide](INSTALLER.md) for the supported Python Guest Operations guard, VM-bound 1Password Environment references (including the [Windows SDK option](INSTALLER.md#windows-sdk-provider)), verified ISO staging, one-key navigation and [locally reviewed masked installer fields](INSTALLER.md#masked-installer-fields).
 
 See [prepared template customization](CUSTOMIZATION.md) for the isolated Ubuntu clone workflow and its approval requirements.
 

@@ -13,6 +13,7 @@ import guest_os
 import isolation
 import installer
 import installer_media
+import installer_field
 import inventory as inspection
 import networks
 import transfers

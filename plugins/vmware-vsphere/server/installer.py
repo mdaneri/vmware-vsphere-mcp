@@ -1,5 +1,6 @@
 """Shared preconditions for installer actions and single-event USB input."""
 import re
+from threading import Lock
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, StrictBool
@@ -48,6 +49,7 @@ def vm_installer_state(vm_id: str) -> dict:
         return inspect(si, vm_id)[2].model_dump()
 
 
+keyboard = Lock()
 Key = Literal["Up", "Down", "Left", "Right", "Enter", "Escape", "Tab"]
 USAGES = {"Up": 82, "Down": 81, "Left": 80, "Right": 79, "Enter": 40, "Escape": 41, "Tab": 43}
 
@@ -60,6 +62,15 @@ def vm_installer_key(expected: Target, key: Key, authorized: StrictBool) -> dict
         raise SessionError("An approved installer key is required.")
     spec = vim.vm.UsbScanCodeSpec
     event = spec.KeyEvent(usbHidCode=(USAGES[key] << 16) | 7)
+    if not keyboard.acquire(blocking=False):
+        raise SessionError("Installer input busy. Stop and inspect.")
+    try:
+        return navigate(expected, event, spec)
+    finally:
+        keyboard.release()
+
+
+def navigate(expected, event, spec):
     with session() as si:
         vm, _ = checked(si, expected, "poweredOn")
         try:

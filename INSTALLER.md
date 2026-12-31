@@ -113,3 +113,32 @@ uv run --locked --project plugins/vmware-vsphere/server python plugins/vmware-vs
 5. Stop in-flight work and call `guest_default_release(vm_id=..., credential_ref=...)` for each binding. This works locally even after VM deletion. Only a matching pair returns `released=true`. Release leaves other bindings and the default intact.
 
 The native store holds one guest entry per normalized URL and vCenter UUID. Re-registering rotates its revision and invalidates previous references. The profile directory's `guest-bindings.sqlite3` contains only binding metadata. Each use checks identity, expiry, revision and release. Active bindings cannot share a VM ID, BIOS UUID or instance UUID on that endpoint and vCenter. Release before rebinding. Lost references expire automatically. To disable the default entirely, remove its dedicated `vmware-vsphere/guest-default/` entry in the OS credential store.
+
+## Unattended serial installation
+
+**Disabled for every installer.** There is no serial MCP tool, approved profile, configuration switch or credential path. Do not substitute keyboard input, scrape prompts or switch transports automatically. One-key navigation still needs separate approval and must stop at credential fields. Any graphical recovery requires its own authorization and local human review. Never automate that approval.
+
+### What is missing
+
+The locked pyVmomi schema for `VirtualSerialPort.URIBackingInfo` describes a service URI, direction and optional proxy URI. [Installer state](plugins/vmware-vsphere/server/installer.py) separately identifies a VM, its configuration and boot time. Neither observation authenticates which boot is behind a TLS peer. A trusted gateway could present the same certificate and relay identical bytes from a different VM, a prior session or a different process. A staged ISO receipt proves neither what booted nor what currently owns the terminal.
+
+Even an exact prompt can be displayed while a field is populated, another account has focus, echo is enabled or another writer controls the stream. Polling again leaves a race between observation and input. The repository contains no independent verifier for either the route or the terminal state.
+
+### Protocol draft and outstanding decisions
+
+Review the [installer credential protocol](SERIAL_PROTOCOL.md) and run `python tests/serial_protocol.py` for the offline stage 2.1 vectors. They describe an installer-owned credential slot and one-use transactions. They do not enable serial delivery.
+
+The [Stage 3 loopback integration](SERIAL_PROTOCOL.md#stage-3-loopback-integration) exercises the same transactions over mutual TLS using public markers, synthetic verifier claims and an in-memory lock. There is no live installer or activation path.
+
+Maintainers must nominate a specific installer build and independently trusted evidence source, or keep serial delivery disabled. The draft and its synthetic fixtures need independent review. Actual support requires evidence of both guarantees below, including how trust is provisioned and revoked.
+
+1. Bind a fresh challenge and authenticated encrypted connection to one exclusive route, the unique vCenter VM and current boot, and the running installer measured against an approved ISO SHA-256 and version-specific profile. Prove the binding cannot survive reconnect, rerouting or reboot. Reject shared, ambiguous, plaintext and downgrade paths.
+2. For each allowed step, authenticate the account, empty focused field, disabled echo and current input owner on that same channel. Require single-use evidence and an interlock that rejects input if any state changes before consumption. Include bounded framing, deadlines, transition limits and definitive acknowledgements. A prompt regex, certificate pin or unverified guest assertion cannot supply these guarantees.
+
+A future implementation needs independent review and a new release. Require explicit, expiring, revocable, single-install approval covering all those pins, endpoint, accounts, references and ordered steps. Consume it once across processes and restarts. Before each sensitive input recheck trusted vCenter identity, unique VM identifiers, host, power, configuration, boot, absent Tools, media bytes and receipt-owned attachment. Require explicit VM-bound concealed 1Password SDK opt-in, current binding and expiry, supported encoding and unchanged value across steps. Keep values and reversible input out of arguments, outputs, transcripts, screenshots, logs, errors and files. Never expose a terminal or free-form sender.
+
+On timeout, drift, partial write or uncertain outcome, stop and treat input as potentially accepted. Do not reconnect, replay, submit or fall back. Revoke the approval and route, stop in-flight work, withdraw the SDK binding and rotate any potentially exposed credential. Independently reconcile VM identity, boot, installer and account state without recording sensitive input before seeking new authorization.
+
+### Offline evidence experiment
+
+Run `uv run --locked --project plugins/vmware-vsphere/server python tests/serial_evidence.py`. The test checks the current MCP surface and SDK backing schema. A loopback peer uses a temporary test certificate. A private in-process queue stands in for the missing trusted observer. The fictional two-step sequence exchanges only public markers and models rotation with fixed test bytes. A short frame stops the trial. The queue, channel comparison and in-memory approval are test assumptions, not a deployable attestation scheme. No installation, SDK lookup, persistent authorization or real credential delivery is tested or enabled.

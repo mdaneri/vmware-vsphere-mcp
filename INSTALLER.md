@@ -28,7 +28,7 @@ async def check(approved, member_id):
 
 ## Optional 1Password Environment references
 
-Default native-store references are unchanged. Use a trusted local profile for vCenter and a separate guest Environment. Never inject the guest Environment into the server or use it as the launcher's vCenter Environment. Enable desktop integration with a trusted 1Password CLI supporting `op environment secret get`. Set `VSPHERE_GUEST_OP_CLI` to its absolute executable path in the launch environment and restart the server. Keep the profile directory writable only by the operator. By default, create a separate concealed variable in 1Password for each VM. Use the Environment ID, never its name.
+Default native-store references are unchanged. Use a trusted local profile for vCenter and a separate guest Environment. Never inject the guest Environment into the server or use it as the launcher's vCenter Environment. For the [Windows SDK provider](#windows-sdk-provider), skip the CLI setup. For the default CLI provider, enable desktop integration with a trusted 1Password CLI supporting `op environment secret get`. Set `VSPHERE_GUEST_OP_CLI` to its absolute executable path in the launch environment and restart the server. Keep the profile directory writable only by the operator. By default, create a separate concealed variable in 1Password for each VM. Use the Environment ID, never its name.
 
 Read `vm_installer_state(vm_id)` and validate the returned identities. In the same directory as profile.json (default `~/.config/vmware-vsphere`, override `VSPHERE_CONFIG_DIR`) create `guest-environments.json` with metadata only. Replace all placeholders and set a short timezone-aware expiry.
 
@@ -49,6 +49,17 @@ Read `vm_installer_state(vm_id)` and validate the returned identities. In the sa
 ```
 
 Use `guest_status` with `credential_ref="op:installer"` to validate authentication after Tools is ready. The alias selects only this provider. Each use rechecks identity and expiry and consumes one concealed value through a private pipe with a 15-second timeout per CLI invocation. No guest password is saved in the binding or cached. To revoke, remove the entry and revoke or rotate the variable in 1Password. Stop in-flight work first. Remove the opt-in setting and restart to disable the provider.
+
+### Windows SDK provider
+
+Use plugin 0.5.0 or later with x64 Windows and x64 CPython 3.11–3.13 (for example, set `UV_PYTHON=3.13` before launching). The locked project includes the official 1Password Python SDK on those runtimes. Keep vCenter authentication local and separate.
+
+1. Have the operator provision a service account with read access limited to the guest Environment. Under the Windows identity running the server, protect the UTF-8 token bytes (no BOM, newline or optional entropy) with current-user DPAPI. Store only the raw binary ciphertext on a local fixed drive in a private directory. The file must be owned by that user. Grant access only to that user and optionally SYSTEM and local Administrators. Remove inherited grants to other accounts. Use a regular file without links. Machine scope, plaintext, base64 and PowerShell SecureString exports are unsupported.
+2. Independently verify the opaque 26-character Environment ID. Set `VSPHERE_GUEST_SDK_ENVIRONMENT_ID` to that ID and `VSPHERE_GUEST_SDK_TOKEN_FILE` to the absolute file path in the server launch environment. Never pass token or password values in settings, environment variables, commands, chat or tool inputs.
+3. Add `"provider": "sdk"` inside the alias in the metadata example above. Keep the verified ID and exact case-sensitive concealed variable name. All aliases sharing that source must use the same provider. Omitted providers retain CLI behavior. Leave `VSPHERE_GUEST_OP_CLI` unset on SDK-only controllers.
+4. Restart the MCP server. When authorized, check each alias with `guest_status`. Only the alias goes in `credential_ref`. Each lookup checks the SDK's returned Environment ID and secret metadata inside a disposable worker with a 15-second timeout. Failure stops the operation without CLI or guest keyring fallback.
+
+To disable, stop in-flight operations, remove the SDK settings and aliases, restart the server and revoke the service account as appropriate.
 
 ### Share one approved variable between guests
 
@@ -74,7 +85,7 @@ Inspect the exact VM console with `vm_console_screenshot`. Obtain explicit opera
 
 ## Native guest default
 
-Install the updated plugin (0.5.0) with Node.js and uv, restart the MCP server and start a fresh client session. Use the same OS user, unlocked credential store and configuration directory for setup and runtime. The [local vCenter profile](README.md#connect) supplies the management login as before. This independent guest option needs no 1Password provider.
+Install the updated plugin (0.6.0) with Node.js and uv, restart the MCP server and start a fresh client session. Use the same OS user, unlocked credential store and configuration directory for setup and runtime. The [local vCenter profile](README.md#connect) supplies the management login as before. This independent guest option needs no 1Password provider.
 
 1. Call `guest_default_status(vm_id="vm-123")` for an inventory VM. Verify the returned normalized HTTPS URL, vCenter UUID, VM ID, BIOS UUID and instance UUID against trusted inventory. The `available` flag indicates a readable guest default for that endpoint and vCenter. It does not test guest login or require running Tools. Missing, invalid or locked defaults report false.
 2. To opt in, the operator runs the following command privately from the matching checkout, substituting the verified endpoint and vCenter UUID. Enter the guest username and password only at the hidden prompts. This authorizes use of that guest account across explicitly selected VMs on this vCenter. Use a dedicated least-privilege account. Keep access to the plugin and configuration directory restricted.

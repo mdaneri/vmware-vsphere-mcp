@@ -17,6 +17,7 @@ async def connect():
     """Launch the packaged server with its normal local profile and MCP client environment."""
     launch = Path(__file__).with_name("launch.cjs")
     env = {k: os.environ[k] for k in ("VSPHERE_CONFIG_DIR", "VSPHERE_GUEST_OP_CLI",
+                                       "VSPHERE_GUEST_SDK_ENVIRONMENT_ID", "VSPHERE_GUEST_SDK_TOKEN_FILE",
                                        "APPDATA", "LOCALAPPDATA", "XDG_RUNTIME_DIR",
                                        "DBUS_SESSION_BUS_ADDRESS") if k in os.environ}
     params = StdioServerParameters(command="node", args=[str(launch.resolve())], env=env)

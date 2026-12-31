@@ -42,7 +42,7 @@ class PluginServer(FastMCP):
     """Check raw arguments before FastMCP string coercion or value-bearing validation errors."""
 
     async def call_tool(self, name, arguments):
-        if name.startswith(("vm_installer_", "installer_iso_", "guest_")):
+        if name.startswith(("customization_", "vm_installer_", "installer_iso_", "guest_")):
             schema = next((t.inputSchema for t in await self.list_tools() if t.name == name), None)
             if not schema or not Draft202012Validator(dict(schema, additionalProperties=False)).is_valid(arguments):
                 raise ValueError("Invalid tool arguments. Use the published schema and no secret values.")

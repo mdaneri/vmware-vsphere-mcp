@@ -99,6 +99,17 @@ def transfer_tls():
     return config.context(), pin
 
 
+def verified_scope():
+    """Identify the current verified SOAP lease without retaining login secrets."""
+    config = _current.get()
+    if not config or config.url.scheme != "https":
+        raise SessionError("Verified vCenter lease required.")
+    context = config.context()
+    if not context.check_hostname or context.verify_mode != ssl.CERT_REQUIRED:
+        raise SessionError("Verified vCenter lease required.")
+    return config.url, config.username, config.datacenter, config.ca, config.pem
+
+
 def endpoint():
     if config := _current.get():
         return config.url

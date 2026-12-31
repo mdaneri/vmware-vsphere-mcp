@@ -6,6 +6,7 @@ from pydantic import Field
 from backend import CREATE, MUTATE, READ_ONLY, SET_STATE, mcp, name, safe
 import boot_order
 import certificate
+import customization
 import datastores
 import guest_ops
 import guest_os

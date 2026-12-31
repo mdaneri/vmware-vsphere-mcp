@@ -14,6 +14,8 @@ See the [architecture](ARCHITECTURE.md) for how the plugin connects to vCenter u
 
 See the [installer and isolation guide](INSTALLER.md) for the supported Python Guest Operations guard, VM-bound 1Password Environment references (including the [Windows SDK option](INSTALLER.md#windows-sdk-provider)), verified ISO staging and one-key installer navigation.
 
+See [prepared template customization](CUSTOMIZATION.md) for the isolated Ubuntu clone workflow and its approval requirements.
+
 ## Install
 
 Install Node.js and uv. uv provisions the Python runtime and locked dependencies on first launch. The plugin runs without `govc`. The supported `GOVC_*` connection variables below are compatibility aliases for the native clients.

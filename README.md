@@ -127,6 +127,8 @@ To create a VM with an installer, pass `iso_datastore` and `iso_path` to `vm_cre
 
 Select the VM's exact managed object ID, such as `vm-123`, from `inventory` with `kind="vm"`. The VM must be powered on with compatible VMware Tools or open-vm-tools running and Guest Operations enabled. `guest_status` reports VMware Tools readiness and can also validate a registered guest credential reference. Guest authentication uses a guest OS account with permission to access the selected files or processes.
 
+For disposable VMs, an operator can [register a separate native guest default](INSTALLER.md#native-guest-default) once and issue short-lived per-VM references. The plugin never selects the vCenter login for guest authentication.
+
 In an interactive terminal, register an alias under the same OS user that runs the plugin. Supply the configured vCenter URL and the exact VM ID. The command prompts privately for the guest username and password and saves both in Windows Credential Manager, macOS Keychain, or Linux Secret Service. Linux requires an unlocked collection and a session D-Bus. Re-run the command to update the credential for that alias.
 
 ```shell

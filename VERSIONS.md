@@ -1,5 +1,9 @@
 # Version history
 
+## 0.5.0
+
+- Add a [native guest default](INSTALLER.md#native-guest-default) independent of vCenter login, with availability checks, expiring per-VM references and scoped release (#45).
+
 ## 0.4.0
 
 - Allow individually expiring guest aliases to share one concealed 1Password Environment variable on the same vCenter with [explicit approval on every binding](INSTALLER.md#share-one-approved-variable-between-guests) (#42). Reuse stays disabled by default.

@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins/vmware-vsp
 # Keep backend import independent of the installed plugin profile.
 with patch.dict(os.environ, {"GOVC_URL": "https://vc.invalid/sdk"}):
     import guest_credentials
+    import guest_default
     import guest_ops as ops
 
 SERVER = "https://vc.invalid/sdk"
@@ -65,6 +66,85 @@ class GuestOperationsTest(unittest.TestCase):
         self.assertEqual((kwargs["auth"].username, kwargs["auth"].password), (USER, SECRET))
         self.assertIs(kwargs["auth"].interactiveSession, False)
         return kwargs
+
+    def default_setup(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(guest_default, "profile_path", return_value=directory / "profile.json"))
+        self.enterContext(patch.object(guest_default, "native_store", return_value=self.store))
+        self.vm._moId = VM_ID
+        self.vm.config = SimpleNamespace(uuid="11111111-1111-1111-1111-111111111111",
+                                         instanceUuid="22222222-2222-2222-2222-222222222222")
+        self.si.content.about = SimpleNamespace(instanceUuid="33333333-3333-3333-3333-333333333333")
+        pins = ops.guest_default_status(VM_ID)
+        self.assertFalse(pins.pop("available"))
+        guest_default.register(SERVER, pins["vcenter_uuid"], USER, SECRET)
+        self.assertEqual(ops.guest_default_status(VM_ID), dict(pins, available=True))
+        return directory, pins
+
+    def test_two_native_bindings_and_scoped_release(self):
+        directory, pins = self.default_setup()
+        first = ops.guest_default_bind(**pins, ttl_seconds=300)
+        ref = first["credential_ref"]
+        self.assertRegex(ref, "^" + guest_default.REFERENCE + "$")
+        self.assertTrue(ops.guest_status(VM_ID, ref)["authenticated"])
+        self.assert_guest_call(self.managers.authManager.ValidateCredentialsInGuest)
+        self.managers.processManager.ListProcessesInGuest.return_value = []
+        ops.guest_process_list(VM_ID, ref)
+        self.assert_guest_call(self.managers.processManager.ListProcessesInGuest)
+        self.vm._moId = "vm-456"
+        self.vm.config.uuid = "44444444-4444-4444-4444-444444444444"
+        with self.assertRaises(ops.GuestError):
+            ops.guest_default_bind(**dict(pins, vm_id="vm-456", bios_uuid=self.vm.config.uuid), ttl_seconds=300)
+        self.vm.config.instanceUuid = "55555555-5555-5555-5555-555555555555"
+        second = ops.guest_default_bind(**dict(pins, vm_id="vm-456", bios_uuid=self.vm.config.uuid,
+                                               instance_uuid=self.vm.config.instanceUuid), ttl_seconds=300)
+        self.assertFalse(ops.guest_status("vm-456", ref)["authenticated"])
+        self.assertFalse(ops.guest_default_release("vm-456", ref)["released"])
+        self.assertTrue(ops.guest_default_release(VM_ID, ref)["released"])
+        self.assertFalse(ops.guest_default_release(VM_ID, ref)["released"])
+        self.assertTrue(ops.guest_status("vm-456", second["credential_ref"])["authenticated"])
+        self.assertEqual(self.store.set_password.call_count, 2)  # legacy alias and one default
+        for value in (USER, SECRET):
+            self.assertNotIn(value, str((first, second, pins)))
+            for path in directory.iterdir():
+                self.assertNotIn(value.encode(), path.read_bytes())
+
+    def test_native_refusals(self):
+        _, pins = self.default_setup()
+        for key, value in pins.items():
+            changed = {"url": SERVER + "/other", "vm_id": "vm-2"}.get(key, "99999999-9999-9999-9999-999999999999")
+            with self.assertRaises(ops.GuestError):
+                ops.guest_default_bind(**dict(pins, **{key: changed}), ttl_seconds=60)
+        ref = ops.guest_default_bind(**pins, ttl_seconds=60)["credential_ref"]
+        for obj, field in [(self.si.content.about, "instanceUuid"), (self.vm.config, "uuid"),
+                           (self.vm.config, "instanceUuid"), (self.vm, "_moId")]:
+            with patch.object(obj, field, "99999999-9999-9999-9999-999999999999"):
+                self.assertFalse(ops.guest_status(VM_ID, ref)["authenticated"])
+        with patch.object(guest_default.time, "time", return_value=4102444800):
+            self.assertFalse(ops.guest_status(VM_ID, ref)["authenticated"])
+        guest_default.register(SERVER, pins["vcenter_uuid"], USER, SECRET)
+        self.assertFalse(ops.guest_status(VM_ID, ref)["authenticated"])
+        del self.entries[guest_default.target(SERVER, pins["vcenter_uuid"])]
+        with self.assertRaises(ops.GuestError):
+            ops.guest_default_bind(**pins, ttl_seconds=60)
+        self.assertFalse(ops.guest_status(VM_ID, ref)["authenticated"])
+        self.managers.authManager.ValidateCredentialsInGuest.assert_not_called()
+        self.assertTrue(ops.guest_status(VM_ID, REF)["authenticated"])
+        self.store.get_password.side_effect = RuntimeError(SECRET)
+        self.assertFalse(ops.guest_default_status(VM_ID)["available"])
+        self.assertNotIn(SECRET, str(ops.guest_status(VM_ID, ref)))
+
+    def test_release_during_native_read(self):
+        _, pins = self.default_setup()
+        ref = ops.guest_default_bind(**pins, ttl_seconds=60)["credential_ref"]
+
+        def read(*key):
+            ops.guest_default_release(VM_ID, ref)
+            return self.entries[key]
+
+        self.store.get_password.side_effect = read
+        self.assertFalse(ops.guest_status(VM_ID, ref)["authenticated"])
+        self.managers.authManager.ValidateCredentialsInGuest.assert_not_called()
 
     def test_status_and_reference_scope(self):
         validate = self.managers.authManager.ValidateCredentialsInGuest

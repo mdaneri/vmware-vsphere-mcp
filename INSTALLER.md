@@ -71,3 +71,32 @@ Stop in-flight operations before editing the file. To withdraw one alias, remove
 ## Installer navigation before Tools
 
 Inspect the exact VM console with `vm_console_screenshot`. Obtain explicit operator approval for one non-secret menu event. Pass the complete fresh `vm_installer_state` result as `expected`, one of `Up`, `Down`, `Left`, `Right`, `Enter`, `Escape`, `Tab` as `key`, and `authorized=true` to `vm_installer_key`. The powered-on identity includes boot time and configuration version. The plugin submits once and checks the event count and identity. Check the console again for the actual effect, especially on an unknown outcome. Never automatically resend. Do not use at any credential prompt.
+
+## Native guest default
+
+Install the updated plugin (0.5.0) with Node.js and uv, restart the MCP server and start a fresh client session. Use the same OS user, unlocked credential store and configuration directory for setup and runtime. The [local vCenter profile](README.md#connect) supplies the management login as before. This independent guest option needs no 1Password provider.
+
+1. Call `guest_default_status(vm_id="vm-123")` for an inventory VM. Verify the returned normalized HTTPS URL, vCenter UUID, VM ID, BIOS UUID and instance UUID against trusted inventory. The `available` flag indicates a readable guest default for that endpoint and vCenter. It does not test guest login or require running Tools. Missing, invalid or locked defaults report false.
+2. To opt in, the operator runs the following command privately from the matching checkout, substituting the verified endpoint and vCenter UUID. Enter the guest username and password only at the hidden prompts. This authorizes use of that guest account across explicitly selected VMs on this vCenter. Use a dedicated least-privilege account. Keep access to the plugin and configuration directory restricted.
+
+```shell
+uv run --locked --project plugins/vmware-vsphere/server python plugins/vmware-vsphere/server/guest_default.py https://vc.example.com/sdk 33333333-3333-3333-3333-333333333333
+```
+
+3. Recheck availability and verify each target separately. Call `guest_default_bind` with these fields, replacing every example pin with its approved value. The lifetime is an integer from 1 to 86400 seconds.
+
+```json
+{
+  "url": "https://vc.example.com/sdk",
+  "vcenter_uuid": "33333333-3333-3333-3333-333333333333",
+  "vm_id": "vm-123",
+  "bios_uuid": "11111111-1111-1111-1111-111111111111",
+  "instance_uuid": "22222222-2222-2222-2222-222222222222",
+  "ttl_seconds": 900
+}
+```
+
+4. Retain the returned `vm_id`, `credential_ref` and UTC `expires_at`. Pass that exact `native:` plus 32 lowercase hex digits as `credential_ref` to `guest_status` and all guest file and process tools. Require `authenticated=true` before proceeding. Omission checks readiness only. Bare aliases and `op:` aliases still select their original providers. No failure switches provider.
+5. Stop in-flight work and call `guest_default_release(vm_id=..., credential_ref=...)` for each binding. This works locally even after VM deletion. Only a matching pair returns `released=true`. Release leaves other bindings and the default intact.
+
+The native store holds one guest entry per normalized URL and vCenter UUID. Re-registering rotates its revision and invalidates previous references. The profile directory's `guest-bindings.sqlite3` contains only binding metadata. Each use checks identity, expiry, revision and release. Active bindings cannot share a VM ID, BIOS UUID or instance UUID on that endpoint and vCenter. Release before rebinding. Lost references expire automatically. To disable the default entirely, remove its dedicated `vmware-vsphere/guest-default/` entry in the OS credential store.

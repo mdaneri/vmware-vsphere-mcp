@@ -5,6 +5,8 @@ description: Manage vCenter virtual machines, adapters, standard and distributed
 
 Start with connection_status and inventory. Select exact objects in the operator's datacenter. For a VM, inspect vm_info and vm_devices before changing hardware. Guest shutdown and restart require a responsive VMware Tools guest. Use snapshot_change for explicit snapshots and vm_clone for independent copies.
 
+For prepared Ubuntu template customization, use customization_plan and optionally customization_catalog. Confirm image preparation, exclusive change control, exact IDs, isolated disconnected networking and explicit operator approval before customization_deploy. Poll customization_status and verify the new identifiers before separate power approval. Never retry uncertain writes, supply credentials, change shared specs or fall back to another path. Use customization_release only for authorized unused plans.
+
 Before creating a VM for a particular OS, use vm_guest_ids with the intended host or cluster from inventory. Filter by the OS name or ID and use the returned guest_id exactly as shown in vm_create.
 
 Use vm_console_screenshot with the exact absolute VM path from inventory to inspect the visible console of a powered-on VM. The returned PNG can show the installer, boot menu or firmware state.

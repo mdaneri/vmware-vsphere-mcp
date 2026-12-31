@@ -35,6 +35,8 @@ jobs:
         run: uv run --locked --project plugins/vmware-vsphere/server python tests/inventory_checks.py
       - name: Verify Guest Operations with SDK and loopback HTTPS fixtures
         run: uv run --locked --project plugins/vmware-vsphere/server python tests/guest_operations.py
+      - name: Verify prepared template customization with synthetic SDK objects
+        run: uv run --locked --project plugins/vmware-vsphere/server python tests/customization_checks.py
       - name: Verify installer operations and isolation guards
         run: uv run --locked --project plugins/vmware-vsphere/server python tests/installer_checks.py
       - name: Verify native OVA transfers with loopback HTTPS

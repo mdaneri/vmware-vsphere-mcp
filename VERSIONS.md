@@ -1,5 +1,9 @@
 # Version history
 
+## 0.8.0
+
+- Add [prepared Ubuntu template customization](CUSTOMIZATION.md) with redacted shared revision checks, inline LinuxPrep plans, powered-off clones and independent guest status verification (#51).
+
 ## 0.6.0
 
 - Add a [native guest default](INSTALLER.md#native-guest-default) independent of vCenter login, with availability checks, expiring per-VM references and scoped release (#45).

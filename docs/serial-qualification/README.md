@@ -18,6 +18,8 @@ This assessment covers [issue #50](https://github.com/mdaneri/vmware-vsphere-mcp
 
 ## First candidate intake
 
+Copy the [installer nomination and maintainer decision template](NOMINATION.md) into the restricted review system. Keep completed records out of GitHub. The template records Stage 4C prerequisites and grants no authority.
+
 Select one exact build and one narrowly scoped workflow. Record the following in a restricted, non-secret qualification record. Every entry is currently **missing**.
 
 | Responsible party | Required decision or input |

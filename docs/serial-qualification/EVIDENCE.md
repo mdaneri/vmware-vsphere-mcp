@@ -4,6 +4,8 @@
 
 ## Review record
 
+Use the [nomination template](NOMINATION.md) to collect references to these records and check phase entry. Keep the original evidence with its authorized custodian.
+
 For each item record the candidate ID, build and profile revision, evidence ID, owner, independent reviewer, controlled artifact reference and digest, method, observation time, valid-through time, decision and limitations. Use separate design and runtime verdicts. Allow **missing**, **rejected**, **expired** or **accepted**. Unknown, disputed, inaccessible, stale or incomplete evidence blocks progression. Reopen dependent items on any change. The reviewer must independently reproduce the mapping from artifact to claim.
 
 Keep raw evidence restricted to its authorized custodian. Use opaque non-authorizing identifiers in shared records. Never copy credentials, reversible input, secret-derived fingerprints, proof material usable for replay, tickets, live receipts, token files, sensitive screenshots, console recordings or raw SDK output into the report. No field below requests a secret.

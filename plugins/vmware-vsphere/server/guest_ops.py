@@ -11,12 +11,15 @@ from pyVmomi import vim, vmodl
 
 import guest_credentials
 import guest_environment
-from backend import MUTATE, READ_ONLY, endpoint, session, worker_tool
+import guest_default
+from backend import CREATE, SET_STATE, MUTATE, READ_ONLY, endpoint, session, worker_tool
 from sessions import sdk, SessionError
 from guest_transfer import GuestError, chunks, local_path, receive, transfer, upload_source
 
 VmId = Annotated[str, Field(pattern=f"^{guest_credentials.VM_ID_PATTERN}$")]
-Reference = Annotated[str, Field(pattern=f"^(?:op:)?{guest_credentials.REFERENCE_PATTERN}$")]
+Reference = Annotated[str, Field(pattern=f"^(?:(?:op:)?{guest_credentials.REFERENCE_PATTERN}|{guest_default.REFERENCE})$")]
+NativeRef = Annotated[str, Field(pattern=f"^{guest_default.REFERENCE}$")]
+Uuid = Annotated[str, Field(pattern=f"^{guest_default.UUID_PATTERN}$")]
 Pid = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
 Offset = Annotated[int, Field(ge=0, le=2**31 - 1)]
 PageSize = Annotated[int, Field(ge=1, le=1000)]
@@ -80,9 +83,44 @@ def vm_readiness(values):
     return {"ready": error is None, "power_state": power, "tools_running_status": tools, "error": error}
 
 
+@contextmanager
+def default_errors():
+    try:
+        yield
+    except Exception:
+        raise GuestError(guest_default.ERROR) from None
+
+
+@worker_tool(annotations=READ_ONLY)
+@sdk(read=True)
+def guest_default_status(vm_id: VmId):
+    """Report live identity and native guest default availability without authenticating to the guest."""
+    with session() as si, default_errors():
+        return guest_default.status(si, vim.VirtualMachine(vm_id, si._stub), endpoint().geturl(), vm_id)
+
+
+@worker_tool(annotations=CREATE)
+@sdk()
+def guest_default_bind(vm_id: VmId, url: str, vcenter_uuid: Uuid, bios_uuid: Uuid, instance_uuid: Uuid,
+                       ttl_seconds: Annotated[int, Field(strict=True, ge=1, le=86400)]):
+    """Bind an operator-approved native guest default to an exact VM. Supply verified pins and a lifetime."""
+    with session() as si, default_errors():
+        return guest_default.bind(si, vim.VirtualMachine(vm_id, si._stub), endpoint().geturl(), vm_id,
+                                  url, vcenter_uuid, bios_uuid, instance_uuid, ttl_seconds)
+
+
+@worker_tool(annotations=SET_STATE)
+def guest_default_release(vm_id: VmId, credential_ref: NativeRef):
+    """Remove only the local binding for this VM ID and native reference, even after VM deletion."""
+    with default_errors():
+        return guest_default.release(vm_id, credential_ref)
+
+
 def credential(si, vm, server, vm_id, credential_ref):
     try:
-        if credential_ref.startswith("op:"):
+        if credential_ref.startswith("native:"):
+            username, password = guest_default.resolve(si, vm, server.geturl(), vm_id, credential_ref)
+        elif credential_ref.startswith("op:"):
             username, password = guest_environment.resolve(si, vm, server.geturl(), credential_ref)
         else:
             username, password = guest_credentials.resolve(server.geturl(), vm_id, credential_ref)

@@ -7,7 +7,8 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-GUEST_TOOLS = frozenset({"guest_status", "guest_process_list", "guest_process_start", "guest_process_stop",
+GUEST_TOOLS = frozenset({"guest_default_status", "guest_default_bind", "guest_default_release",
+                         "guest_status", "guest_process_list", "guest_process_start", "guest_process_stop",
                          "guest_file_list", "guest_file_upload", "guest_file_download"})
 
 

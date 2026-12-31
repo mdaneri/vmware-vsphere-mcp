@@ -6,6 +6,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
+from guest_credentials import REFERENCE_PATTERN, VM_ID_PATTERN
 from local_profile import normalized_url, profile_path
 
 
@@ -31,6 +32,33 @@ def query(cli, *args):
     return json.loads(result.stdout, object_pairs_hook=unique_fields)
 
 
+def validate_source(bindings, binding):
+    source = binding["environment_id"], binding["variable"]
+    aliases = {name: entry for name, entry in bindings.items()
+               if (entry["environment_id"], entry["variable"]) == source}
+    if len(aliases) == 1:
+        return
+
+    # A shared source is confined to one vCenter. No two guests may
+    # overlap on even one identity field, including after a clone.
+    endpoint = normalized_url(binding["url"])
+    seen = {key: set() for key in ("vm_id", "instance_uuid", "bios_uuid")}
+    for name, entry in aliases.items():
+        if (entry.get("allow_shared_source") is not True
+                or not re.fullmatch("op:" + REFERENCE_PATTERN, name)
+                or normalized_url(entry["url"]) != endpoint
+                or entry["vcenter_uuid"] != binding["vcenter_uuid"]
+                or not re.fullmatch(VM_ID_PATTERN, entry["vm_id"])
+                or not entry["username"].strip()
+                or datetime.fromisoformat(entry["expires_at"]).utcoffset() is None):
+            raise ValueError
+        for key, values in seen.items():
+            value = entry[key].casefold()
+            if not value or any(c.isspace() for c in value) or value in values:
+                raise ValueError
+            values.add(value)
+
+
 def resolve(si, vm, url, reference):
     try:
         cli = Path(os.environ["VSPHERE_GUEST_OP_CLI"])
@@ -46,10 +74,9 @@ def resolve(si, vm, url, reference):
         if (not re.fullmatch(r"[a-z2-7]{26}", environment)
                 or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", variable)
                 or not username.strip() or expiry <= datetime.now(timezone.utc)
-                or normalized_url(url) != normalized_url(binding["url"])
-                or sum((b["environment_id"], b["variable"]) == (environment, variable)
-                       for b in bindings.values()) != 1):
+                or normalized_url(url) != normalized_url(binding["url"])):
             raise ValueError
+        validate_source(bindings, binding)
 
         def validate():
             config = vm.config
@@ -64,10 +91,11 @@ def resolve(si, vm, url, reference):
         secret = query(cli, "secret", "get", variable, "--environment", environment, "--reveal")
         value = secret["value"]
         if (secret["name"] != variable or secret["concealed"] is not True
-                or not isinstance(value, str) or not value or len(value) > 4096 or "\x00" in value
-                or path.read_bytes() != raw or expiry <= datetime.now(timezone.utc)):
+                or not isinstance(value, str) or not value or len(value) > 4096 or "\x00" in value):
             raise ValueError
         validate()
+        if path.read_bytes() != raw or expiry <= datetime.now(timezone.utc):
+            raise ValueError
         return username, value
     except Exception:
         raise ValueError("Guest Environment reference unavailable, expired or mismatched.") from None

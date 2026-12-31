@@ -121,24 +121,89 @@ class Credentials(unittest.TestCase):
         self.query.side_effect = [{"id": env_id}, {"name": "ACCOUNT", "value": "synthetic", "concealed": concealed}]
         return environment.resolve(self.si, self.vm, "https://vc.invalid", "op:test")
 
+    def shared(self):
+        first = dict(self.binding, allow_shared_source=True)
+        second = dict(first, vm_id="vm-2", instance_uuid="instance2", bios_uuid="bios2",
+                      username="second", expires_at="2098-01-01T00:00:00Z")
+        return {"op:test": first, "op:other": second}
+
+    def test_shared_source_rejects_conflicts_before_lookup(self):
+        for changes in [dict(allow_shared_source=x) for x in (False, None, 1, "true")] + [
+                dict(vm_id="vm-1"), dict(instance_uuid="INSTANCE"), dict(bios_uuid="bios"),
+                dict(bios_uuid=""), dict(vcenter_uuid="other"), dict(url="https://other.invalid"),
+                dict(expires_at="2099-01-01"), dict(vm_id="invalid")]:
+            with self.subTest(changes=changes):
+                entries = self.shared()
+                entries["op:other"].update(changes)
+                self.path.write_text(json.dumps(entries))
+                with self.assertRaises(ValueError):
+                    environment.resolve(self.si, self.vm, self.binding["url"], "op:test")
+        entries = self.shared()
+        for entry in entries.values():
+            del entry["allow_shared_source"]
+        self.path.write_text(json.dumps(entries))
+        with self.assertRaises(ValueError):
+            environment.resolve(self.si, self.vm, self.binding["url"], "op:test")
+        self.query.assert_not_called()
+
+    def test_shared_expiry_is_independent(self):
+        entries = self.shared()
+        entries["op:other"]["expires_at"] = "2000-01-01T00:00:00Z"
+        self.path.write_text(json.dumps(entries))
+        other = NS(_moId="vm-2", config=NS(uuid="bios2", instanceUuid="instance2"))
+        with self.assertRaises(ValueError):
+            environment.resolve(self.si, other, self.binding["url"], "op:other")
+        self.query.assert_not_called()
+        self.query.side_effect = [{"id": "a"*26}, {"name": "ACCOUNT", "value": "synthetic", "concealed": True}]
+        self.assertEqual(environment.resolve(self.si, self.vm, self.binding["url"], "op:test")[0], "operator")
+
+    def test_shared_rechecks_after_lookup(self):
+        def lookup(cli, action, *args):
+            if action == "get":
+                return {"id": "a"*26}
+            mutate()
+            return {"name": "ACCOUNT", "value": "synthetic", "concealed": True}
+
+        self.query.side_effect = lookup
+        for mutate in (lambda: self.path.write_text("{}"),
+                       lambda: setattr(self.vm.config, "uuid", "changed"),
+                       lambda: setattr(self.si.content, "about", NS(instanceUuid="changed"))):
+            self.vm.config.uuid = "bios"
+            self.path.write_text(json.dumps(self.shared()))
+            with self.assertRaises(ValueError) as caught:
+                environment.resolve(self.si, self.vm, self.binding["url"], "op:test")
+            self.assertNotIn("synthetic", str(caught.exception))
+        self.assertEqual(self.query.call_count, 6)
+
     def test_guest_status_private_pipe(self):
         from urllib.parse import urlsplit
-        self.path.write_text(json.dumps({"op:test": self.binding}))
+        self.path.write_text(json.dumps(self.shared()))
+        guests = {"vm-1": self.vm, "vm-2": NS(_moId="vm-2", config=NS(uuid="bios2", instanceUuid="instance2"))}
         manager = Mock()
         self.si._stub = None
         self.si.content.guestOperationsManager = NS(authManager=manager)
         self.enterContext(patch.object(guest_ops, "session", return_value=nullcontext(self.si)))
         self.enterContext(patch.object(guest_ops, "endpoint", return_value=urlsplit(self.binding["url"])))
-        self.enterContext(patch.object(guest_ops.vim, "VirtualMachine", return_value=self.vm))
+        self.enterContext(patch.object(guest_ops.vim, "VirtualMachine", side_effect=lambda key, stub: guests[key]))
         self.enterContext(patch.object(guest_ops, "properties", return_value={
             "runtime.powerState": "poweredOn", "guest.guestOperationsReady": True}))
         self.query.side_effect = ORIGINAL_QUERY
         rows = [{"id": "a"*26}, {"name": "ACCOUNT", "concealed": True, "value": "synthetic-value"}]
-        with patch.object(environment.subprocess, "run", side_effect=[NS(stdout=json.dumps(r).encode()) for r in rows]) as run:
-            result = guest_ops.guest_status("vm-1", "op:test")
-            self.assertTrue(result["authenticated"])
-            self.assertNotIn("synthetic-value", str(result) + str(run.call_args_list))
-            self.assertEqual(manager.ValidateCredentialsInGuest.call_args.kwargs["auth"].password, "synthetic-value")
+        replies = [NS(stdout=json.dumps(r).encode()) for r in rows * 2]
+        with patch.object(environment.subprocess, "run", side_effect=replies) as run:
+            for key, alias, user in [("vm-1", "op:test", "operator"), ("vm-2", "op:other", "second")]:
+                result = guest_ops.guest_status(key, alias)
+                self.assertTrue(result["authenticated"])
+                call = manager.ValidateCredentialsInGuest.call_args.kwargs
+                self.assertIs(call["vm"], guests[key])
+                self.assertEqual(call["auth"].username, user)
+                self.assertEqual(call["auth"].password, "synthetic-value")
+                self.assertNotIn("synthetic-value", str(result) + str(run.call_args_list))
+            rejected = guest_ops.guest_status("vm-2", "op:test")
+            self.assertFalse(rejected["authenticated"])
+            self.assertNotIn("synthetic-value", str(rejected))
+            self.assertEqual(manager.ValidateCredentialsInGuest.call_count, 2)
+            self.assertEqual(run.call_count, 4)
 
     def test_bound_and_sanitized(self):
         self.assertEqual(self.resolve(), ("operator", "synthetic"))

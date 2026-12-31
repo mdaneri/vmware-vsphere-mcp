@@ -41,6 +41,8 @@ jobs:
         run: uv run --locked --project plugins/vmware-vsphere/server python tests/installer_checks.py
       - name: Check serial evidence boundaries with synthetic loopback TLS
         run: uv run --locked --project plugins/vmware-vsphere/server python tests/serial_evidence.py
+      - name: Check offline installer credential protocol vectors
+        run: python tests/serial_protocol.py
       - name: Verify native OVA transfers with loopback HTTPS
         run: uv run --locked --project plugins/vmware-vsphere/server python tests/ova_transfers.py
       - name: Install vcsim

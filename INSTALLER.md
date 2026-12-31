@@ -122,9 +122,11 @@ The locked pyVmomi schema for `VirtualSerialPort.URIBackingInfo` describes a ser
 
 Even an exact prompt can be displayed while a field is populated, another account has focus, echo is enabled or another writer controls the stream. Polling again leaves a race between observation and input. The repository contains no independent verifier for either the route or the terminal state.
 
-### Decision required before implementation can proceed
+### Protocol draft and outstanding decisions
 
-Maintainers must nominate a specific installer build and independently trusted evidence source, or keep serial delivery disabled. Supply a reviewed protocol and non-secret fixtures demonstrating both guarantees below, including how trust is provisioned and revoked.
+Review the [installer credential protocol](SERIAL_PROTOCOL.md) and run `python tests/serial_protocol.py` for the offline stage 2 vectors. They describe an installer-owned credential slot and one-use transactions. They do not enable serial delivery.
+
+Maintainers must nominate a specific installer build and independently trusted evidence source, or keep serial delivery disabled. The draft and its synthetic fixtures need independent review. Actual support requires evidence of both guarantees below, including how trust is provisioned and revoked.
 
 1. Bind a fresh challenge and authenticated encrypted connection to one exclusive route, the unique vCenter VM and current boot, and the running installer measured against an approved ISO SHA-256 and version-specific profile. Prove the binding cannot survive reconnect, rerouting or reboot. Reject shared, ambiguous, plaintext and downgrade paths.
 2. For each allowed step, authenticate the account, empty focused field, disabled echo and current input owner on that same channel. Require single-use evidence and an interlock that rejects input if any state changes before consumption. Include bounded framing, deadlines, transition limits and definitive acknowledgements. A prompt regex, certificate pin or unverified guest assertion cannot supply these guarantees.

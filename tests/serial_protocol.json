@@ -1,0 +1,55 @@
+{
+  "scope": {
+    "installation": "trial-A", "expires": 60,
+    "origin": "https://vc.invalid/sdk", "vcenter": "vc-A", "build": "fixture",
+    "vm": "vm-1", "instance": "instance-A", "bios": "bios-A",
+    "host": "host-1", "configuration": "rev-1", "power": "poweredOn",
+    "power_epoch": "power-1", "guest_boot": "boot-1", "tools": "absent",
+    "iso_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "receipt": "receipt-A", "drive": "cd-1", "backing": "datastore-1/fixture.iso",
+    "measurement": "image-A", "profile": "fictional-v1",
+    "endpoint": "serial.invalid", "peer": "peer-A", "port": "uart-1",
+    "route_epoch": "lease-A", "controller": "controller-A", "installer": "agent-A",
+    "account": "fixture", "reference": "op:fixture", "revision": "revision-A",
+    "steps": ["create", "confirm"]
+  },
+  "gates": {
+    "authorized": true, "trusted_vcenter": true, "unique": true, "media_verified": true,
+    "owned_attachment": true, "exclusive": true, "tls_verified": true,
+    "attested": true, "profile_reviewed": true, "revoked": false,
+    "sdk_opt_in": true, "vm_bound": true, "concealed": true, "binding_current": true,
+    "encoding_valid": true, "value_continuous": true
+  },
+  "slot": {
+    "owner": "agent-A", "account": "fixture", "focused": true, "empty": true,
+    "echo": false, "logging": false, "locked": true
+  },
+  "exchange": [
+    {"type":"OPEN","version":1,"grant":"trial-A","channel":"channel-A","nonce":"n0"},
+    {"type":"BOUND","version":1,"grant":"trial-A","channel":"channel-A","nonce":"n0","session":"s1","proof":"boot-proof"},
+    {"type":"PREPARE","session":"s1","index":0,"operation":"create","account":"fixture","nonce":"n1"},
+    {"type":"READY","session":"s1","index":0,"nonce":"n1","ticket":"t1","generation":1,"until":5,"proof":"slot-proof-1"},
+    {"type":"COMMIT","session":"s1","index":0,"ticket":"t1","generation":1,"marker":"PUBLIC"},
+    {"type":"ACK","session":"s1","index":0,"ticket":"t1","status":"consumed"},
+    {"type":"PREPARE","session":"s1","index":1,"operation":"confirm","account":"fixture","nonce":"n2"},
+    {"type":"READY","session":"s1","index":1,"nonce":"n2","ticket":"t2","generation":2,"until":10,"proof":"slot-proof-2"},
+    {"type":"COMMIT","session":"s1","index":1,"ticket":"t2","generation":2,"marker":"PUBLIC"},
+    {"type":"ACK","session":"s1","index":1,"ticket":"t2","status":"consumed"}
+  ],
+  "faults": [
+    ["before_send","guest_reboot","stopped",0],
+    ["before_send","rotation","stopped",0],
+    ["before_send","revocation","stopped",0],
+    ["before_send","expiry","stopped",0],
+    ["before_send","reroute","stopped",0],
+    ["before_send","reconnect","stopped",0],
+    ["at_consume","focus_restored","unknown",0],
+    ["at_consume","echo","unknown",0],
+    ["at_consume","other_writer","unknown",0],
+    ["at_consume","revocation","unknown",0],
+    ["at_consume","expiry","unknown",0],
+    ["at_consume","partial","unknown",0],
+    ["after_consume","lost_ack","unknown",1],
+    ["after_consume","wrong_ack","unknown",1]
+  ]
+}

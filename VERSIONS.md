@@ -1,5 +1,13 @@
 # Version history
 
+## 0.3.0
+
+- Add host-local standard network evidence and a Python MCP client for fresh checks around Guest Operations (#37).
+- Verify and stage installer ISOs, manage a dedicated powered-off drive and release unchanged receipt-owned media (#38).
+- Support opt-in, expiring VM-bound 1Password Environment guest references alongside native credentials (#39).
+- Check VM identity and boot state before sending one authorized installer navigation key (#40).
+- See the [operator guide](INSTALLER.md) for activation, limits and reconciliation. Validation used offline fixtures and the disposable simulator.
+
 ## 0.2.1
 
 - All 52 MCP tools now report explicit read-only, destructive, idempotent and open-world hints to clients.

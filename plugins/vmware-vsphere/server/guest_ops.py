@@ -10,12 +10,13 @@ from pydantic import Field
 from pyVmomi import vim, vmodl
 
 import guest_credentials
+import guest_environment
 from backend import MUTATE, READ_ONLY, endpoint, session, worker_tool
 from sessions import sdk, SessionError
 from guest_transfer import GuestError, chunks, local_path, receive, transfer, upload_source
 
 VmId = Annotated[str, Field(pattern=f"^{guest_credentials.VM_ID_PATTERN}$")]
-Reference = Annotated[str, Field(pattern=f"^{guest_credentials.REFERENCE_PATTERN}$")]
+Reference = Annotated[str, Field(pattern=f"^(?:op:)?{guest_credentials.REFERENCE_PATTERN}$")]
 Pid = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
 Offset = Annotated[int, Field(ge=0, le=2**31 - 1)]
 PageSize = Annotated[int, Field(ge=1, le=1000)]
@@ -79,9 +80,12 @@ def vm_readiness(values):
     return {"ready": error is None, "power_state": power, "tools_running_status": tools, "error": error}
 
 
-def credential(server, vm_id, credential_ref):
+def credential(si, vm, server, vm_id, credential_ref):
     try:
-        username, password = guest_credentials.resolve(server.geturl(), vm_id, credential_ref)
+        if credential_ref.startswith("op:"):
+            username, password = guest_environment.resolve(si, vm, server.geturl(), credential_ref)
+        else:
+            username, password = guest_credentials.resolve(server.geturl(), vm_id, credential_ref)
     except ValueError as exc:
         raise GuestError(str(exc)) from None
     return vim.vm.guest.NamePasswordAuthentication(username=username, password=password, interactiveSession=False)
@@ -99,7 +103,7 @@ def operation(vm_id, credential_ref, manager_name):
         manager = getattr(si.content.guestOperationsManager, manager_name, None)
         if manager is None:
             raise GuestError("The connected vSphere server does not expose this Guest Operations manager.")
-        yield si, vm, manager, credential(endpoint(), vm_id, credential_ref), values.get("guest.guestFamily")
+        yield si, vm, manager, credential(si, vm, endpoint(), vm_id, credential_ref), values.get("guest.guestFamily")
 
 
 def guest_path(value, family):
@@ -129,7 +133,7 @@ def guest_status(vm_id: VmId, credential_ref: Reference | None = None):
                     manager = getattr(si.content.guestOperationsManager, "authManager", None)
                     if manager is None:
                         raise GuestError("The connected vSphere server does not expose a guest authentication manager.")
-                    manager.ValidateCredentialsInGuest(vm=vm, auth=credential(endpoint(), vm_id, credential_ref))
+                    manager.ValidateCredentialsInGuest(vm=vm, auth=credential(si, vm, endpoint(), vm_id, credential_ref))
             except GuestError as exc:
                 state.update(ready=False, authenticated=False, error=str(exc))
             else:

@@ -44,7 +44,8 @@ def validate_source(bindings, binding):
     endpoint = normalized_url(binding["url"])
     seen = {key: set() for key in ("vm_id", "instance_uuid", "bios_uuid")}
     for name, entry in aliases.items():
-        if (entry.get("allow_shared_source") is not True
+        if (entry.get("provider", "cli") != binding.get("provider", "cli")
+                or entry.get("allow_shared_source") is not True
                 or not re.fullmatch("op:" + REFERENCE_PATTERN, name)
                 or normalized_url(entry["url"]) != endpoint
                 or entry["vcenter_uuid"] != binding["vcenter_uuid"]
@@ -61,9 +62,6 @@ def validate_source(bindings, binding):
 
 def resolve(si, vm, url, reference):
     try:
-        cli = Path(os.environ["VSPHERE_GUEST_OP_CLI"])
-        if not cli.is_absolute() or cli.name.lower() not in ("op", "op.exe"):
-            raise ValueError
         path = profile_path().with_name("guest-environments.json")
         raw = path.read_bytes()
         bindings = json.loads(raw, object_pairs_hook=unique_fields)
@@ -86,9 +84,19 @@ def resolve(si, vm, url, reference):
                 raise ValueError
 
         validate()
-        if query(cli, "get", environment)["id"] != environment:
+        provider = binding.get("provider", "cli")
+        if provider == "sdk":
+            from guest_sdk import lookup
+            secret = lookup(environment, variable)
+        elif provider == "cli":
+            cli = Path(os.environ["VSPHERE_GUEST_OP_CLI"])
+            if not cli.is_absolute() or cli.name.lower() not in ("op", "op.exe"):
+                raise ValueError
+            if query(cli, "get", environment)["id"] != environment:
+                raise ValueError
+            secret = query(cli, "secret", "get", variable, "--environment", environment, "--reveal")
+        else:
             raise ValueError
-        secret = query(cli, "secret", "get", variable, "--environment", environment, "--reveal")
         value = secret["value"]
         if (secret["name"] != variable or secret["concealed"] is not True
                 or not isinstance(value, str) or not value or len(value) > 4096 or "\x00" in value):

@@ -28,7 +28,7 @@ async def check(approved, member_id):
 
 ## Optional 1Password Environment references
 
-Default native-store references are unchanged. Use a trusted local profile for vCenter and a separate guest Environment. Never inject the guest Environment into the server or use it as the launcher's vCenter Environment. Enable desktop integration with a trusted 1Password CLI supporting `op environment secret get`. Set `VSPHERE_GUEST_OP_CLI` to its absolute executable path in the launch environment and restart the server. Keep the profile directory writable only by the operator. Create a concealed variable in 1Password for each VM. Use the Environment ID, never its name.
+Default native-store references are unchanged. Use a trusted local profile for vCenter and a separate guest Environment. Never inject the guest Environment into the server or use it as the launcher's vCenter Environment. Enable desktop integration with a trusted 1Password CLI supporting `op environment secret get`. Set `VSPHERE_GUEST_OP_CLI` to its absolute executable path in the launch environment and restart the server. Keep the profile directory writable only by the operator. By default, create a separate concealed variable in 1Password for each VM. Use the Environment ID, never its name.
 
 Read `vm_installer_state(vm_id)` and validate the returned identities. In the same directory as profile.json (default `~/.config/vmware-vsphere`, override `VSPHERE_CONFIG_DIR`) create `guest-environments.json` with metadata only. Replace all placeholders and set a short timezone-aware expiry.
 
@@ -49,6 +49,16 @@ Read `vm_installer_state(vm_id)` and validate the returned identities. In the sa
 ```
 
 Use `guest_status` with `credential_ref="op:installer"` to validate authentication after Tools is ready. The alias selects only this provider. Each use rechecks identity and expiry and consumes one concealed value through a private pipe with a 15-second timeout per CLI invocation. No guest password is saved in the binding or cached. To revoke, remove the entry and revoke or rotate the variable in 1Password. Stop in-flight work first. Remove the opt-in setting and restart to disable the provider.
+
+### Share one approved variable between guests
+
+Starting with 0.4.0, use this only when the operator approves the same concealed variable for both guests. Update the installed plugin and restart the MCP server first. Version 0.3.0 rejects repeated sources.
+
+1. Verify each guest independently with `vm_installer_state`. Both must have the same normalized vCenter URL and vCenter UUID. Their VM IDs, instance UUIDs and BIOS UUIDs must each be distinct.
+2. In the JSON object above, add `"allow_shared_source": true` inside `op:installer`. Copy the complete entry under a second key such as `op:installer-b`. Keep the same `environment_id` and `variable`. Replace all three VM identity fields with the second guest's verified values and set its own username and expiry. Save both entries together.
+3. Call `guest_status` separately for each VM with its own alias. An alias never selects another guest. Every entry for the pair must explicitly opt in with the JSON boolean `true`, including expired entries. A valid expired entry blocks only its own use. A conflicting identity or missing approval blocks sharing.
+
+Stop in-flight operations before editing the file. To withdraw one alias, remove its entry. Remove the flag from the remaining entry to restore the single-source default. Rotating or revoking the shared variable affects both guests.
 
 ## Task-owned ISO
 

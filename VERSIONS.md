@@ -1,5 +1,9 @@
 # Version history
 
+## 0.4.0
+
+- Allow individually expiring guest aliases to share one concealed 1Password Environment variable on the same vCenter with [explicit approval on every binding](INSTALLER.md#share-one-approved-variable-between-guests) (#42). Reuse stays disabled by default.
+
 ## 0.3.0
 
 - Add host-local standard network evidence and a Python MCP client for fresh checks around Guest Operations (#37).

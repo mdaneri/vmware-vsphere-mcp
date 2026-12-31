@@ -16,6 +16,8 @@ See the [installer and isolation guide](INSTALLER.md) for the supported Python G
 
 See [prepared template customization](CUSTOMIZATION.md) for the isolated Ubuntu clone workflow and its approval requirements.
 
+[Unattended serial installation](INSTALLER.md#unattended-serial-installation) is disabled. No installer profile has the required independent evidence.
+
 ## Install
 
 Install Node.js and uv. uv provisions the Python runtime and locked dependencies on first launch. The plugin runs without `govc`. The supported `GOVC_*` connection variables below are compatibility aliases for the native clients.

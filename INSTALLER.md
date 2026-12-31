@@ -83,6 +83,8 @@ Stop in-flight operations before editing the file. To withdraw one alias, remove
 
 Inspect the exact VM console with `vm_console_screenshot`. Obtain explicit operator approval for one non-secret menu event. Pass the complete fresh `vm_installer_state` result as `expected`, one of `Up`, `Down`, `Left`, `Right`, `Enter`, `Escape`, `Tab` as `key`, and `authorized=true` to `vm_installer_key`. The powered-on identity includes boot time and configuration version. The plugin submits once and checks the event count and identity. Check the console again for the actual effect, especially on an unknown outcome. Never automatically resend. Do not use at any credential prompt.
 
+Unattended serial credential delivery is disabled. The [installer qualification assessment](docs/serial-qualification/README.md) describes the evidence required to evaluate a candidate. It grants no permission to send input or change transports.
+
 ## Native guest default
 
 Install the updated plugin (0.6.0) with Node.js and uv, restart the MCP server and start a fresh client session. Use the same OS user, unlocked credential store and configuration directory for setup and runtime. The [local vCenter profile](README.md#connect) supplies the management login as before. This independent guest option needs no 1Password provider.

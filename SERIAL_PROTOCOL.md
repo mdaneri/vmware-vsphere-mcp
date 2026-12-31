@@ -1,6 +1,6 @@
-# Installer credential protocol, draft 2
+# Installer credential protocol, draft 3
 
-Stage 2.1 of [#50](https://github.com/mdaneri/vmware-vsphere-mcp/issues/50). **No approved profiles. Delivery disabled.** This specifies behavior for review. It defines no usable credential wire encoding, endpoint, trust root or activation flag. The only example is fictional. A controller must reject every real installer until the open decisions below are resolved.
+Stage 3 of [#50](https://github.com/mdaneri/vmware-vsphere-mcp/issues/50). **No approved profiles. Delivery disabled.** This specifies behavior for review. It defines no usable credential wire encoding, endpoint, trust root or activation flag. The only example is fictional. A controller must reject every real installer until the open decisions below are resolved.
 
 ## Trust and approval
 
@@ -30,8 +30,8 @@ For framing, require a four-byte unsigned big-endian length followed by exactly 
 | BOUND or prior ACK → PREPARE | Use the next zero-based index, exact operation and account, and a new challenge. Check all controller gates. No skipped, repeated or inferred steps. |
 | PREPARE → READY | Lock the sole private slot. Authenticate the session, index, nonce, operation, account, owner, slot state, generation, unique one-use ticket and expiry. Bind these to current boot, route and controller. Return only the matching READY under that proof. |
 | READY → COMMIT | Verify the proof independently. Repeat all checks below immediately before sending. Send once for this session, index, ticket and generation only. Mark the outcome uncertain before the first write. |
-| COMMIT → ACK | Inside the installer interlock, revalidate and consume once as described below. Return authenticated consumed status for exactly this session, index and ticket only after definitive consumption. Validate ACK within the lease. |
-| Last ACK → closed | Destroy transient state, release the slot and close the connection. Success describes only the approved steps. It does not certify installation success. |
+| COMMIT → ACK | Inside the installer interlock, revalidate and consume once as described below. Return authenticated consumed status for exactly this session, index and ticket only after definitive consumption. Validate ACK within the lease, including the expected post-consumption generation and burned ticket. |
+| Last ACK → closed | Require authenticated TLS shutdown in both directions under the remaining deadline. Reject trailing records or truncation, preserving accepted ACKs. Destroy transient state and release the slot. Success describes only the approved steps. It does not certify installation success. |
 
 **Controller checks.** Re-read trusted vCenter and every target pin, unique identity, power, host, configuration, Tools, boot proof, attached drive ownership and exact media bytes. Require continuing exclusive control. Check revocation and expiry throughout. Resolve only the explicitly opted-in concealed 1Password SDK binding for this VM and account. Recheck identity, source, revision, expiry, encoding and value continuity across repeated uses in protected memory. Reject changes, truncation, normalization and unsupported bytes. No CLI, native default or cached substitute. Do slow work before taking the slot where possible. If fresh checks cannot complete under the lease, refuse delivery. A controller poll cannot replace a continuing interlock.
 
@@ -57,4 +57,12 @@ Run `python tests/serial_protocol.py` offline. The [offline model](tests/serial_
 
 The offline decoder exercises byte limits, fragmentation and malformed input using in-memory byte sequences. The in-memory spent set, integer clock, exact comparisons, marker and fault flags model assumptions. They cannot prove real identity, atomicity, persistent replay protection, transport behavior, cryptographic verification, SDK behavior or physical isolation. No real credential or network path is exercised by this runner.
 
-Before stage 3, obtain independent review of the transcript, negative vectors, timing and failure semantics. Before any real profile, maintainers must nominate a specific installer build, a trusted measurement and enrollment chain, a non-replayable boot and route verifier, an enforceable slot and revocation interlock, and reviewed secret transport and crash recovery designs. Require evidence of each guarantee, a separate implementation review, versioned release and explicit activation authorization. This draft grants none.
+### Stage 3 loopback integration
+
+Run `uv run --locked --project plugins/vmware-vsphere/server python tests/serial_loopback.py`. Two threads exchange the ten framed records on a single ephemeral IPv4 loopback connection. Each peer uses a separate temporary synthetic certificate and trusts only its test counterpart. The harness requires mutual TLS 1.3, prohibits session reuse and requires both peers to complete TLS shutdown. It has no configurable network target, provider lookup or input payload. The independent record allowlist fixes both COMMIT markers to PUBLIC.
+
+After both peers register the same TLS connection, an in-process observer issues fresh identifiers for the channel, session, challenges, tickets and proof handles. The observer compares the live transcript against the separate verifier fixture. Proof handles refer to local records bound to that connection, session, challenge, transcript prefix and deadline. Python's channel-binding bytes are only a correlation check for this experiment. They do not establish a deployable TLS 1.3 attestation method, VM identity or guest boot.
+
+An in-memory ledger reserves the only route and spends the grant before opening a socket. The installer holds its lock across the final checks, ticket invalidation and one increment of a public counter. That increment is the entire simulated operation. The controller accepts only a matching ACK and never uses the counter to infer success. Contention tests pause outside the critical section and exercise revocation on both sides of the decision. The original synthetic clock and fault matrix remain active alongside monotonic socket, session and slot deadlines.
+
+The shared lock assumes a single authority inside one process. It cannot establish distributed atomicity, durable replay protection or real slot ownership. Before any real profile, maintainers must nominate a specific installer build, a trusted measurement and enrollment chain, a non-replayable boot and route verifier, an enforceable slot and revocation interlock, and reviewed secret transport and crash recovery designs. Require evidence of each guarantee, a separate implementation review, versioned release and explicit activation authorization. This draft grants none.

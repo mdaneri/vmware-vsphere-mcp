@@ -3,41 +3,7 @@ from copy import deepcopy
 import unittest
 
 from serial_model import (FIXTURE, GATES, SCOPE, SLOT, FrameReader,
-                          Simulation, pack, validate, Result)
-
-
-def fault(name, state):
-    if name == "guest_reboot":
-        state.scope["guest_boot"] = "boot-2"  # Same power epoch.
-    elif name == "rotation":
-        state.gates["value_continuous"] = False
-    elif name == "revocation":
-        state.gates["revoked"] = True
-    elif name == "authority_loss":
-        state.gates["authority_online"] = False
-    elif name == "verifier_loss":
-        state.gates["verifier_online"] = False
-    elif name == "rollback":
-        state.gates["epoch_current"] = False
-    elif name == "restart":
-        state.gates["epoch_current"] = False
-        state.ticket = None
-    elif name == "expiry":
-        state.advance(5)
-    elif name == "reroute":
-        state.scope["route_epoch"] = "lease-B"
-    elif name == "reconnect":
-        state.channel = "channel-B"
-    elif name == "focus_restored":
-        state.generation += 1  # Lost and regained focus, same instantaneous flags.
-    elif name == "echo":
-        state.slot["echo"] = True
-    elif name == "other_writer":
-        state.slot["locked"] = False
-    elif name in ("partial", "lost_ack"):
-        raise TimeoutError("private synthetic diagnostic")
-    else:
-        raise AssertionError("unknown test vector")
+                          Simulation, fault, pack, validate, Result)
 
 
 class Protocol(unittest.TestCase):

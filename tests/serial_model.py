@@ -55,13 +55,28 @@ FAULTS = {
 }
 
 
+def public_sequence():
+    """Independent allowlist. Only the constant PUBLIC marker can enter a COMMIT."""
+    opening = dict(version=1, grant=SCOPE["installation"], channel="channel-A", nonce="n0")
+    yield dict(type="OPEN", **opening)
+    yield dict(type="BOUND", **opening, session="s1", proof="boot-proof")
+    for i, operation in enumerate(SCOPE["steps"]):
+        step = dict(session="s1", index=i)
+        ticket, nonce = f"t{i + 1}", f"n{i + 1}"
+        yield dict(type="PREPARE", **step, operation=operation, account=SCOPE["account"], nonce=nonce)
+        yield dict(type="READY", **step, nonce=nonce, ticket=ticket, generation=i + 1,
+                   until=5 * (i + 1), proof=f"slot-proof-{i + 1}")
+        yield dict(type="COMMIT", **step, ticket=ticket, generation=i + 1, marker="PUBLIC")
+        yield dict(type="ACK", **step, ticket=ticket, status="consumed")
+
+
 def validate(data):
     require(data.keys() == {"scope", "gates", "slot", "exchange", "faults"})
     require(exact(data["scope"], SCOPE) and exact(data["gates"], GATES) and exact(data["slot"], SLOT))
     expected = [[phase, name, "stopped" if phase == "before_send" else "unknown",
                  int(phase == "after_consume")] for phase, names in FAULTS.items() for name in names.split()]
     require(exact(data["faults"], expected))
-    require(type(data["exchange"]) is list and len(data["exchange"]) == 10)
+    require(exact(data["exchange"], list(public_sequence())))
 
 
 FIXTURE = load("serial_protocol.json")
@@ -243,3 +258,37 @@ class Simulation:
         finally:
             self.ticket = None
             self.closed = True
+
+
+def fault(name, state):
+    if name == "guest_reboot":
+        state.scope["guest_boot"] = "boot-2"  # Same power epoch.
+    elif name == "rotation":
+        state.gates["value_continuous"] = False
+    elif name == "revocation":
+        state.gates["revoked"] = True
+    elif name == "authority_loss":
+        state.gates["authority_online"] = False
+    elif name == "verifier_loss":
+        state.gates["verifier_online"] = False
+    elif name == "rollback":
+        state.gates["epoch_current"] = False
+    elif name == "restart":
+        state.gates["epoch_current"] = False
+        state.ticket = None
+    elif name == "expiry":
+        state.advance(5)
+    elif name == "reroute":
+        state.scope["route_epoch"] = "lease-B"
+    elif name == "reconnect":
+        state.channel = "channel-B"
+    elif name == "focus_restored":
+        state.generation += 1  # Lost and regained focus, same instantaneous flags.
+    elif name == "echo":
+        state.slot["echo"] = True
+    elif name == "other_writer":
+        state.slot["locked"] = False
+    elif name in ("partial", "lost_ack"):
+        raise TimeoutError("private synthetic diagnostic")
+    else:
+        raise AssertionError("unknown test vector")

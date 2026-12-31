@@ -126,6 +126,8 @@ Even an exact prompt can be displayed while a field is populated, another accoun
 
 Review the [installer credential protocol](SERIAL_PROTOCOL.md) and run `python tests/serial_protocol.py` for the offline stage 2.1 vectors. They describe an installer-owned credential slot and one-use transactions. They do not enable serial delivery.
 
+The [Stage 3 loopback integration](SERIAL_PROTOCOL.md#stage-3-loopback-integration) exercises the same transactions over mutual TLS using public markers, synthetic verifier claims and an in-memory lock. There is no live installer or activation path.
+
 Maintainers must nominate a specific installer build and independently trusted evidence source, or keep serial delivery disabled. The draft and its synthetic fixtures need independent review. Actual support requires evidence of both guarantees below, including how trust is provisioned and revoked.
 
 1. Bind a fresh challenge and authenticated encrypted connection to one exclusive route, the unique vCenter VM and current boot, and the running installer measured against an approved ISO SHA-256 and version-specific profile. Prove the binding cannot survive reconnect, rerouting or reboot. Reject shared, ambiguous, plaintext and downgrade paths.

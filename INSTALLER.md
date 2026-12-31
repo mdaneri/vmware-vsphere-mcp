@@ -124,7 +124,7 @@ Even an exact prompt can be displayed while a field is populated, another accoun
 
 ### Protocol draft and outstanding decisions
 
-Review the [installer credential protocol](SERIAL_PROTOCOL.md) and run `python tests/serial_protocol.py` for the offline stage 2 vectors. They describe an installer-owned credential slot and one-use transactions. They do not enable serial delivery.
+Review the [installer credential protocol](SERIAL_PROTOCOL.md) and run `python tests/serial_protocol.py` for the offline stage 2.1 vectors. They describe an installer-owned credential slot and one-use transactions. They do not enable serial delivery.
 
 Maintainers must nominate a specific installer build and independently trusted evidence source, or keep serial delivery disabled. The draft and its synthetic fixtures need independent review. Actual support requires evidence of both guarantees below, including how trust is provisioned and revoked.
 

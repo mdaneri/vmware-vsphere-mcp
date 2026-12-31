@@ -18,7 +18,8 @@
     "owned_attachment": true, "exclusive": true, "tls_verified": true,
     "attested": true, "profile_reviewed": true, "revoked": false,
     "sdk_opt_in": true, "vm_bound": true, "concealed": true, "binding_current": true,
-    "encoding_valid": true, "value_continuous": true
+    "encoding_valid": true, "value_continuous": true,
+    "authority_online": true, "verifier_online": true, "epoch_current": true
   },
   "slot": {
     "owner": "agent-A", "account": "fixture", "focused": true, "empty": true,
@@ -43,12 +44,22 @@
     ["before_send","expiry","stopped",0],
     ["before_send","reroute","stopped",0],
     ["before_send","reconnect","stopped",0],
+    ["before_send","authority_loss","stopped",0],
     ["at_consume","focus_restored","unknown",0],
     ["at_consume","echo","unknown",0],
     ["at_consume","other_writer","unknown",0],
     ["at_consume","revocation","unknown",0],
     ["at_consume","expiry","unknown",0],
     ["at_consume","partial","unknown",0],
+    ["at_consume","verifier_loss","unknown",0],
+    ["at_consume","authority_loss","unknown",0],
+    ["at_consume","rollback","unknown",0],
+    ["at_consume","restart","unknown",0],
+    ["after_consume","revocation","unknown",1],
+    ["after_consume","authority_loss","unknown",1],
+    ["after_consume","restart","unknown",1],
+    ["after_consume","rollback","unknown",1],
+    ["after_consume","verifier_loss","unknown",1],
     ["after_consume","lost_ack","unknown",1],
     ["after_consume","wrong_ack","unknown",1]
   ]

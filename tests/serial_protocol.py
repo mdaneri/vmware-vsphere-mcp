@@ -1,99 +1,9 @@
-"""Offline stage 2 contract. Only symbolic public records, no transport or providers."""
+"""Offline stage 2.1 regression checks. Only symbolic public records."""
 from copy import deepcopy
-import json
-from pathlib import Path
 import unittest
 
-
-FIXTURE = json.loads(Path(__file__).with_suffix(".json").read_text(encoding="utf-8"))
-
-
-def require(condition):
-    if not condition:
-        raise ValueError("invalid transition")
-
-
-def exact(actual, expected):
-    # Ordinary Python equality accepts 1 as True and 0.0 as an integer index.
-    if type(actual) is not type(expected):
-        return False
-    if type(expected) is dict:
-        return actual.keys() == expected.keys() and all(exact(actual[k], v) for k, v in expected.items())
-    if type(expected) is list:
-        return len(actual) == len(expected) and all(map(exact, actual, expected))
-    return actual == expected
-
-
-class Simulation:
-    def __init__(self, spent):
-        self.spent = spent  # Shared by simulated processes, never a persistent store.
-        self.scope = deepcopy(FIXTURE["scope"])
-        self.gates = FIXTURE["gates"].copy()
-        self.slot = FIXTURE["slot"].copy()
-        self.channel = "channel-A"
-        self.generation = 1
-        self.now = 0
-        self.consumed = 0
-        self.attempts = 0
-        self.pending = False
-
-    def check(self):
-        require(exact(self.scope, FIXTURE["scope"]) and exact(self.gates, FIXTURE["gates"]))
-        require(self.channel == "channel-A" and self.now < self.scope["expires"])
-
-    def interlock(self, generation, until):
-        self.check()
-        require(self.now < until and self.generation == generation)
-        require(exact(self.slot, FIXTURE["slot"]))
-
-    def run(self, records, inject=lambda phase, state: None):
-        try:
-            grant = FIXTURE["scope"]["installation"]
-            require(grant not in self.spent)
-            self.spent.add(grant)
-            self.check()
-            frames = iter(records)
-
-            def receive(kind, **fields):
-                frame = next(frames)
-                require(exact(frame, dict(type=kind, **fields)))
-                require(len(json.dumps(frame, separators=(",", ":")).encode()) <= 4096)
-
-            opening = dict(version=1, grant=grant, channel=self.channel, nonce="n0")
-            receive("OPEN", **opening)
-            receive("BOUND", **opening, session="s1", proof="boot-proof")
-            for index, operation in enumerate(self.scope["steps"]):
-                step = dict(session="s1", index=index)
-                generation = index + 1
-                nonce = f"n{generation}"
-                ticket = f"t{generation}"
-                until = self.now + 5
-                self.check()
-                receive("PREPARE", **step, operation=operation, account=self.scope["account"], nonce=nonce)
-                self.interlock(generation, until)
-                receive("READY", **step, nonce=nonce, ticket=ticket, generation=generation,
-                        until=until, proof=f"slot-proof-{generation}")
-                inject("before_send", self)
-                self.interlock(generation, until)
-                self.pending = True
-                self.attempts += 1
-                receive("COMMIT", **step, ticket=ticket, generation=generation, marker="PUBLIC")
-                inject("at_consume", self)
-                # Model the installer's indivisible check, ticket burn and consumption.
-                self.interlock(generation, until)
-                self.generation += 1
-                self.consumed += 1
-                inject("after_consume", self)
-                self.check()
-                require(self.now < until)
-                receive("ACK", **step, ticket=ticket, status="consumed")
-                self.pending = False
-                self.now = until
-            end = object()
-            require(next(frames, end) is end)
-            return "simulated"
-        except (ValueError, StopIteration, TimeoutError):
-            return "unknown" if self.pending else "stopped"
+from serial_model import (FIXTURE, GATES, SCOPE, SLOT, FrameReader,
+                          Simulation, pack, validate, Result)
 
 
 def fault(name, state):
@@ -103,8 +13,17 @@ def fault(name, state):
         state.gates["value_continuous"] = False
     elif name == "revocation":
         state.gates["revoked"] = True
+    elif name == "authority_loss":
+        state.gates["authority_online"] = False
+    elif name == "verifier_loss":
+        state.gates["verifier_online"] = False
+    elif name == "rollback":
+        state.gates["epoch_current"] = False
+    elif name == "restart":
+        state.gates["epoch_current"] = False
+        state.ticket = None
     elif name == "expiry":
-        state.now += 5
+        state.advance(5)
     elif name == "reroute":
         state.scope["route_epoch"] = "lease-B"
     elif name == "reconnect":
@@ -123,21 +42,29 @@ def fault(name, state):
 
 class Protocol(unittest.TestCase):
     def test_fixture_safety_assumptions(self):
-        self.assertFalse(FIXTURE["gates"]["revoked"])
-        for key, value in FIXTURE["gates"].items():
-            self.assertIs(value, key != "revoked")
-        self.assertEqual(FIXTURE["scope"]["steps"], ["create", "confirm"])
-        self.assertEqual(FIXTURE["scope"]["expires"], 60)
-        self.assertTrue(exact(FIXTURE["slot"], dict(
-            owner=FIXTURE["scope"]["installer"], account=FIXTURE["scope"]["account"],
-            focused=True, empty=True, echo=False, logging=False, locked=True)))
+        validate(FIXTURE)
+        for group, contract in (("scope", SCOPE), ("slot", SLOT), ("gates", GATES)):
+            for key in contract:
+                data = deepcopy(FIXTURE)
+                del data[group][key]
+                with self.assertRaises(ValueError):
+                    validate(data)
+        for i in range(len(FIXTURE["faults"])):
+            data = deepcopy(FIXTURE)
+            del data["faults"][i]
+            with self.assertRaises(ValueError):
+                validate(data)
+        data = deepcopy(FIXTURE)
+        data["faults"].clear()
+        with self.assertRaises(ValueError):
+            validate(data)
 
     def test_approved_sequence_and_restart(self):
         spent = set()
         state = Simulation(spent)
-        self.assertEqual(state.run(FIXTURE["exchange"]), "simulated")
+        self.assertEqual(state.run(FIXTURE["exchange"]), Result("simulated", 1, None))
         self.assertEqual((state.consumed, state.attempts), (2, 2))
-        self.assertEqual(Simulation(spent).run(FIXTURE["exchange"]), "stopped")
+        self.assertEqual(Simulation(spent).run(FIXTURE["exchange"]).outcome, "stopped")
 
     def test_each_pin_and_gate_is_required(self):
         for group in ("scope", "gates", "slot"):
@@ -145,8 +72,17 @@ class Protocol(unittest.TestCase):
                 with self.subTest(group=group, key=key):
                     state = Simulation(set())
                     getattr(state, group)[key] = not value if type(value) is bool else None
-                    self.assertEqual(state.run(FIXTURE["exchange"]), "stopped")
+                    self.assertEqual(state.run(FIXTURE["exchange"]).outcome, "stopped")
                     self.assertEqual(state.attempts, 0)
+
+    def test_initial_denial_is_terminal_across_restart(self):
+        for event in ("revocation", "authority_loss", "rollback", "reconnect", "restart"):
+            spent = set()
+            state = Simulation(spent)
+            fault(event, state)
+            for attempt in (state, Simulation(spent)):
+                self.assertEqual(attempt.run(FIXTURE["exchange"]), Result("stopped", None, None))
+                self.assertEqual(attempt.attempts, 0)
 
     def test_transition_faults_at_both_steps(self):
         for phase, name, outcome, count in FIXTURE["faults"]:
@@ -162,23 +98,27 @@ class Protocol(unittest.TestCase):
 
                     spent = set()
                     state = Simulation(spent)
-                    self.assertEqual(state.run(records, inject), outcome)
+                    result = state.run(records, inject)
+                    self.assertEqual(result, Result(outcome, 0 if step else None,
+                                                    None if phase == "before_send" else step))
+                    self.assertIsNone(state.ticket)
+                    self.assertTrue(state.closed)
                     self.assertEqual(state.consumed, step + count)
                     self.assertEqual(state.attempts, step + int(phase != "before_send"))
-                    self.assertEqual(Simulation(spent).run(records), "stopped")
+                    self.assertEqual(Simulation(spent).run(records).outcome, "stopped")
 
     def test_expired_grant_and_late_ack(self):
         state = Simulation(set())
-        state.now = state.scope["expires"]
-        self.assertEqual(state.run(FIXTURE["exchange"]), "stopped")
+        state.advance(state.scope["expires"])
+        self.assertEqual(state.run(FIXTURE["exchange"]).outcome, "stopped")
         self.assertEqual(state.attempts, 0)
 
         def delay(point, current):
             if point == "after_consume":
-                current.now += 5
+                current.advance(5)
 
         state = Simulation(set())
-        self.assertEqual(state.run(FIXTURE["exchange"], delay), "unknown")
+        self.assertEqual(state.run(FIXTURE["exchange"], delay).outcome, "unknown")
         self.assertEqual((state.consumed, state.attempts), (1, 1))
 
     def test_strict_shapes_order_and_truncation(self):
@@ -189,10 +129,10 @@ class Protocol(unittest.TestCase):
                 with self.subTest(index=i):
                     state = Simulation(set())
                     result = state.run(records[:i] + [bad] + records[i + 1:])
-                    self.assertIn(result, ("stopped", "unknown"))
+                    self.assertIn(result.outcome, ("stopped", "unknown"))
                     self.assertEqual(state.consumed, sum(r["type"] == "COMMIT" for r in records[:i]))
-            self.assertNotEqual(Simulation(set()).run(records[:i]), "simulated")
-        self.assertEqual(Simulation(set()).run(records + records), "stopped")
+            self.assertNotEqual(Simulation(set()).run(records[:i]).outcome, "simulated")
+        self.assertEqual(Simulation(set()).run(records + records).outcome, "stopped")
 
     def test_replay_and_type_confusion(self):
         for index, updates in [(2, {"index": False}), (3, {"until": 5.0}),
@@ -200,7 +140,119 @@ class Protocol(unittest.TestCase):
                                (9, {"session": "s0"})]:
             records = deepcopy(FIXTURE["exchange"])
             records[index].update(updates)
-            self.assertNotEqual(Simulation(set()).run(records), "simulated")
+            self.assertNotEqual(Simulation(set()).run(records).outcome, "simulated")
+
+    def test_drift_during_ack_read(self):
+        for step in range(2):
+            for event in (5, 61, "revocation", "authority_loss", "verifier_loss", "rollback",
+                          "restart", "proof_expiry"):
+                with self.subTest(step=step, event=event):
+                    state = Simulation(set())
+
+                    def chunks():
+                        for i, record in enumerate(FIXTURE["exchange"]):
+                            frame = pack(record)
+                            yield frame[:-1]
+                            if i == 5 + step * 4:
+                                if isinstance(event, int):
+                                    state.advance(event)
+                                elif event == "proof_expiry":
+                                    state.claims["proofs"][f"slot-proof-{step + 1}"]["expires"] = 0
+                                else:
+                                    fault(event, state)
+                            yield frame[-1:]
+
+                    self.assertEqual(state.run_frames(chunks()), Result("unknown", 0 if step else None, step))
+                    self.assertEqual((state.attempts, state.consumed), (step + 1, step + 1))
+                    if isinstance(event, int):
+                        self.assertEqual(state.now, 5 * step + event)
+        with self.assertRaises(ValueError):
+            Simulation(set()).advance(-1)
+
+    def test_independent_verifier(self):
+        for key in SCOPE:
+            state = Simulation(set())
+            state.claims["scope"][key] = "other"
+            self.assertEqual(state.run(FIXTURE["exchange"]), Result("stopped", None, None))
+            self.assertEqual(state.attempts, 0)
+            state = Simulation(set())
+            state.approved[key] = state.scope[key] = "other"
+            self.assertEqual(state.run(FIXTURE["exchange"]).outcome, "stopped")
+        for i, key in [(0, "channel"), (1, "session"), (2, "operation"), (3, "nonce"),
+                       (3, "generation"), (4, "ticket"), (5, "status"), (6, "account"), (7, "ticket")]:
+            state = Simulation(set())
+            state.claims["transcript"][i][key] = "stale"
+            self.assertEqual(state.run(FIXTURE["exchange"]).outcome, "stopped")
+            self.assertEqual(state.attempts, int(i >= 4))
+        for name in ("boot-proof", "slot-proof-1", "slot-proof-2"):
+            state = Simulation(set())
+            state.claims["proofs"][name]["expires"] = 0
+            self.assertEqual(state.run(FIXTURE["exchange"]).outcome, "stopped")
+            self.assertEqual(state.attempts, int(name == "slot-proof-2"))
+        for key in SLOT:
+            state = Simulation(set())
+            del state.claims["slot"][key]
+            self.assertEqual(state.run(FIXTURE["exchange"]).outcome, "stopped")
+            self.assertEqual(state.attempts, 0)
+
+    def test_recovery_only_tracks_matching_ack(self):
+        records = FIXTURE["exchange"]
+        for index, expected in [(4, Result("unknown", None, 0)), (5, Result("unknown", None, 0)),
+                                (6, Result("stopped", 0, None)), (8, Result("unknown", 0, 1)),
+                                (9, Result("unknown", 0, 1))]:
+            self.assertEqual(Simulation(set()).run(records[:index]), expected)
+
+    def test_interrupted_reads_return_only_recovery_state(self):
+        for error in (ConnectionResetError, EOFError, TimeoutError):
+            for index, expected in [(0, Result("stopped", None, None)),
+                                    (5, Result("unknown", None, 0)),
+                                    (6, Result("stopped", 0, None)),
+                                    (9, Result("unknown", 0, 1))]:
+                def interrupted():
+                    yield from FIXTURE["exchange"][:index]
+                    raise error("private synthetic diagnostic")
+
+                self.assertEqual(Simulation(set()).run(interrupted()), expected)
+
+
+class Framing(unittest.TestCase):
+    def test_invalid_frames(self):
+        for body in (b"", b" " * 4097, b"\xff", b"\xef\xbb\xbf{}", b'{"x":1,"x":2}',
+                     b'{"x":0.5}', b'{"x":null}', b'{"x":NaN}', b'{}{}', b'{"x":{}}',
+                     b"[" * 1500 + b"]" * 1500):
+            with self.assertRaises(ValueError):
+                FrameReader([len(body).to_bytes(4, "big") + body]).read(lambda: None)
+        for raw in (b"\x00\x01", b"\x00\x00\x00\x03{}", b"\xff" * 4):
+            with self.assertRaises((StopIteration, ValueError)):
+                FrameReader([raw]).read(lambda: None)
+
+    def test_fragmentation_and_absolute_deadline(self):
+        raw = b"".join(map(pack, FIXTURE["exchange"]))
+        self.assertEqual(Simulation(set()).run_frames([raw]), Result("simulated", 1, None))
+        state = Simulation(set())
+
+        def slow():
+            for byte in raw:
+                state.advance(1)
+                yield bytes([byte])
+
+        self.assertEqual(state.run_frames(slow()), Result("stopped", None, None))
+        self.assertEqual(state.now, 5)
+
+    def test_cumulative_limits(self):
+        frame = pack({"x": "a" * 4088})
+        self.assertEqual(len(frame), 4100)
+        for budget, count in [(41000, 10), (40999, 9)]:
+            reader = FrameReader([frame] * 11, budget)
+            for _ in range(count):
+                reader.read(lambda: None)
+            with self.assertRaises(ValueError):
+                reader.read(lambda: None)
+        reader = FrameReader([pack({})] * 11)
+        for _ in range(10):
+            reader.read(lambda: None)
+        with self.assertRaises(ValueError):
+            reader.read(lambda: None)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,37 @@
+{
+  "scope": {
+    "installation": "trial-A", "expires": 60,
+    "origin": "https://vc.invalid/sdk", "vcenter": "vc-A", "build": "fixture",
+    "vm": "vm-1", "instance": "instance-A", "bios": "bios-A",
+    "host": "host-1", "configuration": "rev-1", "power": "poweredOn",
+    "power_epoch": "power-1", "guest_boot": "boot-1", "tools": "absent",
+    "iso_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "receipt": "receipt-A", "drive": "cd-1", "backing": "datastore-1/fixture.iso",
+    "measurement": "image-A", "profile": "fictional-v1",
+    "endpoint": "serial.invalid", "peer": "peer-A", "port": "uart-1",
+    "route_epoch": "lease-A", "controller": "controller-A", "installer": "agent-A",
+    "account": "fixture", "reference": "op:fixture", "revision": "revision-A",
+    "steps": ["create", "confirm"]
+  },
+  "slot": {
+    "owner": "agent-A", "account": "fixture", "focused": true, "empty": true,
+    "echo": false, "logging": false, "locked": true
+  },
+  "transcript": [
+    {"type":"OPEN","version":1,"grant":"trial-A","channel":"channel-A","nonce":"n0"},
+    {"type":"BOUND","version":1,"grant":"trial-A","channel":"channel-A","nonce":"n0","session":"s1","proof":"boot-proof"},
+    {"type":"PREPARE","session":"s1","index":0,"operation":"create","account":"fixture","nonce":"n1"},
+    {"type":"READY","session":"s1","index":0,"nonce":"n1","ticket":"t1","generation":1,"until":5,"proof":"slot-proof-1"},
+    {"type":"COMMIT","session":"s1","index":0,"ticket":"t1","generation":1,"marker":"PUBLIC"},
+    {"type":"ACK","session":"s1","index":0,"ticket":"t1","status":"consumed"},
+    {"type":"PREPARE","session":"s1","index":1,"operation":"confirm","account":"fixture","nonce":"n2"},
+    {"type":"READY","session":"s1","index":1,"nonce":"n2","ticket":"t2","generation":2,"until":10,"proof":"slot-proof-2"},
+    {"type":"COMMIT","session":"s1","index":1,"ticket":"t2","generation":2,"marker":"PUBLIC"},
+    {"type":"ACK","session":"s1","index":1,"ticket":"t2","status":"consumed"}
+  ],
+  "proofs": {
+    "boot-proof": {"through": 2, "expires": 60},
+    "slot-proof-1": {"through": 4, "expires": 5},
+    "slot-proof-2": {"through": 8, "expires": 10}
+  }
+}

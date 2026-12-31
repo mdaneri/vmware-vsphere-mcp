@@ -423,6 +423,20 @@ wheels = [
 ]
 
 [[package]]
+name = "onepassword-sdk"
+version = "0.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/8c/71/55b441e391776ca2b9f13b6cfb7aa9bf3786ac5125a498b601efca41a2e5/onepassword_sdk-0.5.0.tar.gz", hash = "sha256:ab99aedc58fba422b4538859f9bffb19a0bb63901f615d7fa5be840860e4feb1", size = 48377647, upload-time = "2026-12-01T21:28:28.824Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/71/bb/72278898324cd90ce817720496a7fd958c143432ca0c0f84c22ce9faffbc/onepassword_sdk-0.5.0-cp311-cp311-win_amd64.whl", hash = "sha256:4415d560077dcf0bde91877d8b7873dc5b4bb21a2fc892690acba3758afafd33", size = 8708573, upload-time = "2026-12-01T21:27:20.961Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/2a/992d716b1d355e33f164ef4d339af46461d0c786332e806131dd7c1adc50/onepassword_sdk-0.5.0-cp312-cp312-win_amd64.whl", hash = "sha256:1ef9c97184cae5f1b66587b9bd678a795be5652881c97bc90f7439588b1cad9f", size = 8708572, upload-time = "2026-12-01T21:27:39.176Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/27/a6fa273e840cc4b0eadd8c6db82573459174c2ee76a0e9a0138702f02cab/onepassword_sdk-0.5.0-cp313-cp313-win_amd64.whl", hash = "sha256:e2e53bfb410e4695363bad27deabf40448363cee588f1e6a9f054336e88afcf8", size = 8708572, upload-time = "2026-12-01T21:27:57.525Z" },
+]
+
+[[package]]
 name = "pillow"
 version = "13.0.0"
 source = { registry = "https://pypi.org/simple" }
@@ -899,7 +913,7 @@ wheels = [
 
 [[package]]
 name = "vmware-vsphere-mcp"
-version = "0.4.0"
+version = "0.5.0"
 source = { virtual = "." }
 dependencies = [
     { name = "cryptography" },
@@ -907,8 +921,10 @@ dependencies = [
     { name = "jsonschema" },
     { name = "keyring" },
     { name = "mcp" },
+    { name = "onepassword-sdk", marker = "python_full_version < '3.14' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
     { name = "pillow" },
     { name = "pyvmomi" },
+    { name = "pywin32", marker = "sys_platform == 'win32'" },
 ]
 
 [package.metadata]
@@ -918,8 +934,10 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.20,<5" },
     { name = "keyring", specifier = ">=25,<26" },
     { name = "mcp", specifier = ">=1.25,<2" },
+    { name = "onepassword-sdk", marker = "python_full_version < '3.14' and platform_machine == 'AMD64' and sys_platform == 'win32'", specifier = "==0.5.0" },
     { name = "pillow", specifier = ">=12" },
     { name = "pyvmomi", specifier = ">=9,<10" },
+    { name = "pywin32", marker = "sys_platform == 'win32'", specifier = ">=308" },
 ]
 
 [[package]]

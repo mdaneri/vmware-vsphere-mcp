@@ -1,5 +1,9 @@
 # Version history
 
+## 0.5.0
+
+- Add an [opt-in Windows SDK provider](INSTALLER.md#windows-sdk-provider) for guest aliases with an independent 1Password Environment pin and a current-user DPAPI token file (#44). SDK lookups run in a time-limited Windows job and never fall back to the CLI or native guest store.
+
 ## 0.4.0
 
 - Allow individually expiring guest aliases to share one concealed 1Password Environment variable on the same vCenter with [explicit approval on every binding](INSTALLER.md#share-one-approved-variable-between-guests) (#42). Reuse stays disabled by default.

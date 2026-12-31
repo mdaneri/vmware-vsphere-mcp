@@ -78,6 +78,8 @@ async def main():
         assert (desktop / manifest["icon"]).is_file()
         assert (desktop / "server/launch.cjs").read_bytes() == (plugin / "server/launch.cjs").read_bytes()
 
+        assert (desktop / "server/guest_sdk.py").read_bytes() == (plugin / "server/guest_sdk.py").read_bytes()
+
         def server(filename):
             return json.loads((plugin / filename).read_bytes())["mcpServers"][code["name"]]
 

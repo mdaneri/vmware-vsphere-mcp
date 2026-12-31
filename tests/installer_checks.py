@@ -21,6 +21,7 @@ from pyVmomi import vim
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins/vmware-vsphere/server"))
 import guest_environment as environment
+import guest_sdk
 import guarded_guest as guard
 import installer
 import main
@@ -126,6 +127,37 @@ class Credentials(unittest.TestCase):
         second = dict(first, vm_id="vm-2", instance_uuid="instance2", bios_uuid="bios2",
                       username="second", expires_at="2098-01-01T00:00:00Z")
         return {"op:test": first, "op:other": second}
+
+    def test_sdk_binding_and_pins(self):
+        self.enterContext(patch.dict(os.environ, VSPHERE_GUEST_SDK_ENVIRONMENT_ID="a"*26,
+                                     VSPHERE_GUEST_SDK_TOKEN_FILE="fixture"))
+        self.enterContext(patch.object(guest_sdk.sys, "platform", "win32"))
+        worker = self.enterContext(patch.object(guest_sdk, "run_worker"))
+        worker.return_value = dict(name="ACCOUNT", value="synthetic", concealed=True)
+        self.assertEqual(self.resolve(provider="sdk"), ("operator", "synthetic"))
+        self.assertEqual(worker.call_args.args[1], ["fixture", "a"*26, "ACCOUNT"])
+        for changes in [dict(provider="SDK"), dict(provider="sdk", environment_id="b"*26),
+                        dict(provider="sdk", vm_id="vm-2"), dict(provider="sdk", vcenter_uuid="other"),
+                        dict(provider="sdk", expires_at="2000-01-01T00:00:00Z")]:
+            with self.assertRaises(ValueError):
+                self.resolve(**changes)
+        entries = self.shared()
+        entries["op:test"]["provider"] = "sdk"
+        self.path.write_text(json.dumps(entries))
+        with self.assertRaises(ValueError):
+            environment.resolve(self.si, self.vm, self.binding["url"], "op:test")
+        worker.assert_called_once()
+        entries["op:other"]["provider"] = "sdk"
+        self.path.write_text(json.dumps(entries))
+        self.assertEqual(environment.resolve(self.si, self.vm, self.binding["url"], "op:test")[0], "operator")
+        worker.side_effect = lambda *_: (self.path.write_text("{}"), worker.return_value)[1]
+        with self.assertRaises(ValueError):
+            environment.resolve(self.si, self.vm, self.binding["url"], "op:test")
+        worker.side_effect = RuntimeError("synthetic")
+        with self.assertRaises(ValueError) as error:
+            self.resolve(provider="sdk")
+        self.assertNotIn("synthetic", str(error.exception))
+        self.query.assert_not_called()
 
     def test_shared_source_rejects_conflicts_before_lookup(self):
         for changes in [dict(allow_shared_source=x) for x in (False, None, 1, "true")] + [

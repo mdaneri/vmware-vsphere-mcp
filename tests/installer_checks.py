@@ -1,0 +1,316 @@
+"""Offline installer and Guarded Guest checks with synthetic SDK objects."""
+import asyncio
+import hashlib
+import io
+import json
+import os
+import ssl
+import sys
+from threading import Thread
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from mcp import types
+from simulator import certificate
+import tempfile
+import unittest
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, Mock, patch
+
+from pyVmomi import vim
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins/vmware-vsphere/server"))
+import guest_environment as environment
+import guarded_guest as guard
+import installer
+import main
+import guest_ops
+import installer_media as iso
+import isolation
+from sessions import SessionError, UnknownWrite
+
+ORIGINAL_QUERY = environment.query
+D = vim.vm.device
+ABOUT = NS(instanceUuid="vc", build="123", apiType="VirtualCenter")
+
+
+class Evidence(unittest.TestCase):
+    def setUp(self):
+        self.vm = vim.VirtualMachine("vm-1")
+        host = vim.HostSystem("host-1")
+        self.net = NS(name="isolated", host=[host], vm=[self.vm], summary=NS(accessible=True))
+        stub = NS(InvokeAccessor=lambda obj, info: getattr(self.net, info.name))
+        network = vim.Network("network-1", stub)
+        self.nic = D.VirtualVmxnet3(key=4000, macAddress="00:11:22:33:44:55",
+            connectable=D.VirtualDevice.ConnectInfo(startConnected=True, connected=False),
+            backing=D.VirtualEthernetCard.NetworkBackingInfo(network=network, deviceName="isolated"))
+        self.props = {"runtime.host": host, "runtime.powerState": "poweredOff",
+            "runtime.connectionState": "connected", "config.changeVersion": "42", "config.uuid": "bios",
+            "config.instanceUuid": "instance", "config.hardware.device": [self.nic, D.VirtualSerialPort(key=5)],
+            "config.annotation": "private"}
+        self.rows = {self.vm: self.props}
+        self.enterContext(patch.object(isolation, "collect", return_value=self.rows))
+        self.group = vim.host.PortGroup(key="pg", vswitch="vs", spec=vim.host.PortGroup.Specification(
+            name="isolated", vswitchName="private", vlanId=0))
+        switch = vim.host.VirtualSwitch(name="private", key="vs", portgroup=["pg"],
+                                        spec=vim.host.VirtualSwitch.Specification())
+        self.info = vim.host.NetworkInfo(vswitch=[switch], portgroup=[self.group])
+        self.host = NS(_moId="host-1", runtime=NS(connectionState="connected"), network=[network], vm=[self.vm],
+                       configManager=NS(networkSystem=NS(networkInfo=self.info)))
+        self.props["runtime.host"] = self.host
+
+    def read(self):
+        return isolation.observe(NS(about=ABOUT), self.host, "network-1")
+
+    def test_disconnected_powered_off_and_host_paths(self):
+        self.info.vnic = [vim.host.VirtualNic(key="vnic", device="vmk1", portgroup="isolated",
+                                              spec=vim.host.VirtualNic.Specification())]
+        row = self.read()
+        self.assertNotIn("annotation", json.dumps(row))
+        self.assertEqual(row["vmkernel"][0]["group_key"], "pg")
+        vm, = row["groups"]["network-1"]["vms"]
+        self.assertEqual(vm["power"], "poweredOff")
+        self.assertFalse(vm["nics"][0]["connected"])
+        self.assertEqual(vm["other_devices"][0]["model"], "VirtualSerialPort")
+
+    def test_inaccessible_partial_ambiguous_or_inconsistent(self):
+        for obj, key, invalid in [(self.net, "vm", []), (self.net, "host", []),
+                (self.group, "vswitch", "elsewhere"), (self.nic.backing, "network", None),
+                (self.info, "portgroup", [self.group, self.group]), (self.nic, "connectable", None),
+                (self.host, "network", [vim.dvs.DistributedVirtualPortgroup("dvportgroup-1")])]:
+            with self.subTest(key=key), patch.object(obj, key, invalid), self.assertRaises(SessionError):
+                self.read()
+        self.rows.clear()
+        with self.assertRaises(SessionError):
+            self.read()
+
+    def test_double_read_and_changed_state(self):
+        with patch.object(isolation, "session", return_value=nullcontext(NS(content=None, _stub=None))), \
+                patch.object(isolation, "observe", side_effect=[{}, {}, {}, {"vlan": 1}]):
+            self.assertIn("observed_at", isolation.standard_network_evidence("host-1", "network-1"))
+            with self.assertRaises(SessionError):
+                isolation.standard_network_evidence("host-1", "network-1")
+
+    def test_guard(self):
+        approved = self.read() | {"observed_at": "then"}
+        good = NS(isError=False, structuredContent=approved | {"observed_at": "now"})
+        changed = NS(isError=False, structuredContent=approved | {"build": "456"})
+        for replies, count, error in [([good, good, good], 3, None), ([changed], 1, RuntimeError),
+                ([good, good, changed], 3, RuntimeError), ([good, TimeoutError(), good], 3, TimeoutError),
+                ([good, NS(isError=True), good], 3, RuntimeError)]:
+            client = NS(call_tool=AsyncMock(side_effect=replies))
+            with self.assertRaises(error) if error else nullcontext():
+                asyncio.run(guard.guarded_guest(client, approved, "guest_status", vm_id="vm-1"))
+            self.assertEqual(client.call_tool.await_count, count)
+
+
+class Credentials(unittest.TestCase):
+    def setUp(self):
+        self.si = NS(content=NS(about=ABOUT))
+        self.vm = NS(_moId="vm-1", config=NS(uuid="bios", instanceUuid="instance"))
+        self.binding = dict(vcenter_uuid="vc", vm_id="vm-1", bios_uuid="bios", instance_uuid="instance",
+            variable="ACCOUNT", username="operator", url="https://vc.invalid", environment_id="a"*26,
+            expires_at="2099-01-01T00:00:00Z")
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "guest-environments.json"
+        self.enterContext(patch.object(environment, "profile_path", return_value=self.path))
+        self.enterContext(patch.dict(os.environ, VSPHERE_GUEST_OP_CLI=str(self.path.with_name("op"))))
+        self.query = self.enterContext(patch.object(environment, "query"))
+
+    def resolve(self, concealed=True, env_id="a"*26, **changes):
+        self.path.write_text(json.dumps({"op:test": self.binding | changes}))
+        self.query.side_effect = [{"id": env_id}, {"name": "ACCOUNT", "value": "synthetic", "concealed": concealed}]
+        return environment.resolve(self.si, self.vm, "https://vc.invalid", "op:test")
+
+    def test_guest_status_private_pipe(self):
+        from urllib.parse import urlsplit
+        self.path.write_text(json.dumps({"op:test": self.binding}))
+        manager = Mock()
+        self.si._stub = None
+        self.si.content.guestOperationsManager = NS(authManager=manager)
+        self.enterContext(patch.object(guest_ops, "session", return_value=nullcontext(self.si)))
+        self.enterContext(patch.object(guest_ops, "endpoint", return_value=urlsplit(self.binding["url"])))
+        self.enterContext(patch.object(guest_ops.vim, "VirtualMachine", return_value=self.vm))
+        self.enterContext(patch.object(guest_ops, "properties", return_value={
+            "runtime.powerState": "poweredOn", "guest.guestOperationsReady": True}))
+        self.query.side_effect = ORIGINAL_QUERY
+        rows = [{"id": "a"*26}, {"name": "ACCOUNT", "concealed": True, "value": "synthetic-value"}]
+        with patch.object(environment.subprocess, "run", side_effect=[NS(stdout=json.dumps(r).encode()) for r in rows]) as run:
+            result = guest_ops.guest_status("vm-1", "op:test")
+            self.assertTrue(result["authenticated"])
+            self.assertNotIn("synthetic-value", str(result) + str(run.call_args_list))
+            self.assertEqual(manager.ValidateCredentialsInGuest.call_args.kwargs["auth"].password, "synthetic-value")
+
+    def test_bound_and_sanitized(self):
+        self.assertEqual(self.resolve(), ("operator", "synthetic"))
+        for changes in [dict(concealed=False), dict(env_id="different"), dict(vm_id="vm-2"),
+                dict(instance_uuid="new"), dict(vcenter_uuid="other"), dict(variable="OTHER"),
+                dict(expires_at="2000-01-01T00:00:00Z")]:
+            with self.assertRaises(ValueError) as caught:
+                self.resolve(**changes)
+            self.assertNotIn("synthetic", str(caught.exception))
+        self.path.write_text('{"op:test": {}, "op:test": {}}')
+        with self.assertRaises(ValueError):
+            environment.resolve(self.si, self.vm, "https://vc.invalid", "op:test")
+
+
+class Keyboard(unittest.TestCase):
+    def test_mcp_rejects_extra_and_invalid_without_echo(self):
+        target = dict(vcenter_uuid="vc", build="1", vm_id="vm-1", change_version="2",
+            instance_uuid="instance", bios_uuid="bios", host_id="host-1", power="poweredOn", boot_time="now")
+        handler = main.mcp._mcp_server.request_handlers[types.CallToolRequest]
+        with patch.object(installer, "session", side_effect=lambda: nullcontext(None)) as session:
+            for bad in [{"extra": "synthetic"}, {"key": "synthetic"}, {"authorized": "true"}]:
+                args = dict(expected=target, key="Enter", authorized=True) | bad
+                params = types.CallToolRequestParams(name="vm_installer_key", arguments=args)
+                reply = asyncio.run(handler(types.CallToolRequest(method="tools/call", params=params))).root
+                self.assertTrue(reply.isError)
+                self.assertNotIn("synthetic", reply.content[0].text)
+            session.assert_not_called()
+
+    def test_one_event_and_no_replay(self):
+        target = installer.Target(vcenter_uuid="vc", build="1", vm_id="vm-1", change_version="2",
+            instance_uuid="instance", bios_uuid="bios", host_id="host-1", power="poweredOn", boot_time="now")
+        vm = Mock()
+        put = vm.PutUsbScanCodes
+        put.return_value = 1
+        with patch.object(installer, "session", side_effect=lambda: nullcontext(None)), \
+                patch.object(installer, "inspect", return_value=(vm, None, target)):
+            for key, auth, state in [("Enter", False, target), ("text", True, target),
+                    ("Up", True, target.model_copy(update={"boot_time": "old"})),
+                    ("Down", True, target.model_copy(update={"power": "poweredOff"}))]:
+                with self.assertRaises(SessionError):
+                    installer.vm_installer_key(state, key, auth)
+            put.assert_not_called()
+            installer.vm_installer_key(target, "Enter", True)
+            self.assertEqual(put.call_args.kwargs["spec"].keyEvents[0].usbHidCode, 0x280007)
+            put.side_effect = [0, TimeoutError()]
+            for _ in range(2):
+                with self.assertRaises(UnknownWrite):
+                    installer.vm_installer_key(target, "Up", True)
+            self.assertEqual(put.call_count, 3)
+
+
+class Media(unittest.TestCase):
+    def setUp(self):
+        self.store = iso.Store("vc", "datastore-1", "store", "unique", "dc", "/dc", ("host-1",))
+        self.ds = vim.Datastore("datastore-1")
+        self.si = Mock()
+        self.enterContext(patch.object(iso, "session", side_effect=lambda: nullcontext(self.si)))
+        self.enterContext(patch.object(iso, "locate", return_value=(self.store, self.ds, "dc")))
+        self.enterContext(patch.object(iso, "receipts", {}))
+        self.media = iso.Media(self.store, "staged/installer.iso", 3, hashlib.sha256(b"iso").hexdigest())
+        self.config = NS(hardware=NS(device=[D.VirtualIDEController(key=200)]), changeVersion="1")
+
+    def test_missing_mount_and_changed_content(self):
+        with self.assertRaises(SessionError):
+            iso.unused(NS(vm=[], host=[]), self.media)
+        iso.receipts["owned"] = self.media
+        with patch.object(iso, "unused", side_effect=[{}, {"vm-1": "new"}]), self.assertRaises(SessionError):
+            iso.installer_iso_release("owned")
+        self.si.content.fileManager.DeleteDatastoreFile_Task.assert_not_called()
+
+    def test_transfer_origin_pin_and_redirect(self):
+        requests = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                requests.append(self.path)
+                self.send_response(302 if "redirect" in self.path else 200)
+                self.send_header("Content-Length", "3")
+                self.send_header("Location", "/unexpected")
+                self.end_headers()
+                self.wfile.write(b"iso")
+
+            def do_PUT(self):
+                requests.append((self.headers["If-None-Match"], self.rfile.read(3)))
+                self.send_response(201)
+                self.end_headers()
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        certificate(directory)
+        server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(directory / "cert.pem", directory / "key.pem")
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join)
+        self.addCleanup(server.shutdown)
+        self.si._stub.cookie = "synthetic"
+        context = ssl.create_default_context(cafile=str(directory / "cert.pem"))
+        pin = ssl.PEM_cert_to_DER_cert((directory / "cert.pem").read_text())
+        self.enterContext(patch.object(iso, "endpoint", return_value=NS(hostname="127.0.0.1", port=server.server_port)))
+        trust = self.enterContext(patch.object(iso, "transfer_tls", return_value=(context, pin)))
+        self.assertEqual(iso.transfer(self.si, self.store, "a.iso", 3, io.BytesIO(b"iso")), self.media.sha256)
+        self.assertEqual(iso.transfer(self.si, self.store, "a.iso", 3), self.media.sha256)
+        with self.assertRaises(SessionError):
+            iso.transfer(self.si, self.store, "redirect.iso", 3)
+        trust.return_value = (context, b"changed")
+        with self.assertRaises(SessionError):
+            iso.transfer(self.si, self.store, "a.iso", 3)
+        self.assertEqual(requests[0], ("*", b"iso"))
+        self.assertEqual(len(requests), 3)
+
+    def test_paths_and_devices(self):
+        for path in ["../a.iso", "/a.iso", "a//b.iso", "a%2fb.iso", "[ds] a.iso", "a\\b.iso"]:
+            with self.assertRaises(SessionError):
+                iso.canonical(path)
+        drive = iso.device_change(self.config, self.media, self.ds, True).device
+        self.config.hardware.device.append(drive)
+        self.assertTrue(drive.connectable.startConnected)
+        with self.assertRaises(SessionError):
+            iso.device_change(self.config, self.media, self.ds, False)
+        self.assertEqual(iso.device_change(self.config, self.media, self.ds, False, drive.key).operation, "remove")
+        with self.assertRaises(SessionError):
+            iso.device_change(self.config, self.media, self.ds, True)
+        vm = Mock(config=self.config, runtime=NS(connectionState="connected"), snapshot=None)
+        with self.assertRaises(SessionError):
+            ds = vim.Datastore("datastore-1", NS(InvokeAccessor=lambda obj, info: [vm] if info.name == "vm" else []))
+            iso.unused(ds, self.media)
+        drive.backing.fileName = "[store] other.iso"
+        with self.assertRaises(SessionError):
+            iso.device_change(self.config, self.media, self.ds, False)
+
+    def test_stage_collision_partial_and_release(self):
+        self.enterContext(patch.object(iso, "upload_source", side_effect=lambda p: nullcontext((io.BytesIO(b"iso"), 3))))
+        self.enterContext(patch.object(iso, "locate", return_value=(self.store, NS(summary=NS(freeSpace=10)), "dc")))
+        self.enterContext(patch.object(iso.secrets, "token_hex", return_value="1"))
+        self.enterContext(patch.object(iso, "wait_task"))
+        browse = self.enterContext(patch.object(iso, "browse", return_value=[]))
+        transfer = self.enterContext(patch.object(iso, "transfer", return_value=self.media.sha256))
+        media = iso.Media(self.store, "installer-1/installer.iso", 3, self.media.sha256)
+        readback = self.enterContext(patch.object(iso, "readback", return_value=media))
+        stage = lambda: iso.installer_iso_stage("vc", "datastore-1", str(Path.cwd() / "file.iso"), media.sha256)
+        browse.return_value = [{"path": media.path}]
+        with self.assertRaises(SessionError):
+            stage()
+        transfer.assert_not_called()
+        browse.return_value = []
+        transfer.side_effect = TimeoutError("private")
+        with self.assertRaisesRegex(SessionError, "No ownership"):
+            stage()
+        self.assertFalse(iso.receipts)
+        transfer.side_effect = None
+        receipt = stage()["receipt"]
+        readback.return_value = iso.Media(self.store, media.path, 3, "changed")
+        with patch.object(iso, "unused", return_value={}), self.assertRaises(SessionError):
+            iso.installer_iso_release(receipt)
+        self.si.content.fileManager.DeleteDatastoreFile_Task.assert_not_called()
+        readback.return_value = media
+        with patch.object(iso, "unused", return_value={}):
+            browse.return_value = [{"path": media.path}]
+            with self.assertRaises(SessionError):
+                iso.installer_iso_release(receipt)
+            self.assertIn(receipt, iso.receipts)
+            browse.return_value = []
+            self.assertTrue(iso.installer_iso_release(receipt)["released"])
+        with patch.object(iso, "unused", return_value={}), self.assertRaises(SessionError):
+            iso.installer_iso_release(receipt)
+        self.si.content.fileManager.DeleteDatastoreFile_Task.assert_called_once_with(name=media.backing, datacenter="dc")
+
+
+if __name__ == "__main__":
+    unittest.main()

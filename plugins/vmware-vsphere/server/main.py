@@ -9,6 +9,9 @@ import certificate
 import datastores
 import guest_ops
 import guest_os
+import isolation
+import installer
+import installer_media
 import inventory as inspection
 import networks
 import transfers

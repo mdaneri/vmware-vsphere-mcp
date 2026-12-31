@@ -1,0 +1,63 @@
+# Guarded Guest Operations and installer media
+
+Use a trusted vCenter profile and an account with full visibility of the selected host, its networks and VMs. For media release this includes all datastore consumers, mounted hosts, templates and snapshots. vCenter can hide objects without returning an error. If visibility is uncertain, stop. Keep exclusive administrative control during changes. vSphere does not provide an atomic inventory check plus Guest Operation, keyboard event or conditional file deletion.
+
+## Review isolation before every Guest Operation
+
+Use inventory IDs such as `host-12` and `network-34`. Call `standard_network_evidence(host_id, network_id)`. It takes two observations and rejects disagreement, inaccessible properties, unsupported backings, inconsistent host/switch/group bindings, multi-host groups and mismatched VM membership. Only VMs on this switch are returned. Powered-off and disconnected devices count. Additional devices expose keys, types, backing types and connection flags without filenames, guest addresses, annotations or program arguments.
+
+Check the vCenter UUID and build against the approved endpoint. Check the host, switch and group keys, VLAN, all sibling groups, bridge, uplinks, VMkernel and service console attachments. For an isolated segment require no bridge or uplinks and no unexpected sibling, host adapter or VM. Compare every VM ID, instance and BIOS UUID, change version, power, NIC backing, MAC and connection flags to the plan. Review other devices for extra paths such as serial or USB. Require Tools readiness for the intended guest. A successful observation alone does not certify isolation.
+
+### Python client
+
+Use the packaged [guarded_guest.py](plugins/vmware-vsphere/server/guarded_guest.py) from the server directory with `uv run --locked python your_script.py`. The client starts the normal stdio plugin launcher with the local profile. Use one client for the sequence. Keep an independently reviewed observation as the baseline. Never auto-approve whatever inventory is present.
+
+```python
+from guarded_guest import connect, evidence, guarded_guest
+
+async def check(approved, member_id):
+    async with connect() as client:
+        current = await evidence(client, approved["host_id"], approved["network_id"])
+        # Review current with the policy above before accepting a new baseline.
+        before, result, after = await guarded_guest(
+            client, approved, "guest_status", vm_id=member_id)
+        return current, before, result, after
+```
+
+`guarded_guest` accepts the seven guest status, process and file tools. Pass their normal arguments by keyword. It requires membership and exact agreement with the approved observation except for observation time, checks again even on a tool error and returns the raw MCP result between the two observations. Inspect the result for readiness and authentication. A failed post-check or lost transport can mean an operation completed. Stop, inspect state and obtain fresh approval before proceeding. Calls made directly to guest tools have no implicit network guard.
+
+## Optional 1Password Environment references
+
+Default native-store references are unchanged. Use a trusted local profile for vCenter and a separate guest Environment. Never inject the guest Environment into the server or use it as the launcher's vCenter Environment. Enable desktop integration with a trusted 1Password CLI supporting `op environment secret get`. Set `VSPHERE_GUEST_OP_CLI` to its absolute executable path in the launch environment and restart the server. Keep the profile directory writable only by the operator. Create a concealed variable in 1Password for each VM. Use the Environment ID, never its name.
+
+Read `vm_installer_state(vm_id)` and validate the returned identities. In the same directory as profile.json (default `~/.config/vmware-vsphere`, override `VSPHERE_CONFIG_DIR`) create `guest-environments.json` with metadata only. Replace all placeholders and set a short timezone-aware expiry.
+
+```json
+{
+  "op:installer": {
+    "url": "https://vc.example.invalid/sdk",
+    "vcenter_uuid": "<vCenter UUID>",
+    "vm_id": "vm-123",
+    "instance_uuid": "<VM instance UUID>",
+    "bios_uuid": "<VM BIOS UUID>",
+    "environment_id": "<26-character Environment ID>",
+    "variable": "INSTALLER_PASSWORD",
+    "username": "installer",
+    "expires_at": "2030-01-01T00:00:00Z"
+  }
+}
+```
+
+Use `guest_status` with `credential_ref="op:installer"` to validate authentication after Tools is ready. The alias selects only this provider. Each use rechecks identity and expiry and consumes one concealed value through a private pipe with a 15-second timeout per CLI invocation. No guest password is saved in the binding or cached. To revoke, remove the entry and revoke or rotate the variable in 1Password. Stop in-flight work first. Remove the opt-in setting and restart to disable the provider.
+
+## Task-owned ISO
+
+1. Get the exact vCenter UUID, datastore ID and host mounts. Use `installer_iso_verify(vcenter_uuid, datastore_id, path)` for read-only size and SHA-256 of an existing canonical relative ISO. Verification grants no ownership.
+2. For new media call `installer_iso_stage(vcenter_uuid, datastore_id, source, sha256)` with the absolute local file and independently trusted lowercase digest. All mounts must be accessible and writable. The plugin reserves a random directory and hashes local, streamed and read-back bytes. Transfers use the leased vCenter HTTPS origin, 16 GiB maximum, 30-second socket timeout and a 15-minute transfer budget per direction. Keep the receipt private in the same running server.
+3. Create a powered-off VM without media, then pass the complete fresh `vm_installer_state` result as `expected` to `installer_iso_change(receipt, expected, attach=true)` for a powered-off VM with a free IDE or SATA slot. This adds a dedicated drive. Confirm the backing and boot order. Power operations are separate.
+4. After shutdown, refresh state and use `attach=false` to remove only the drive recorded by this receipt for this VM. Check the returned target and backing. Inspect boot order again.
+5. After all references are gone, `installer_iso_release(receipt)` checks bytes and attachment inventory and deletes only the receipt file. The empty directory is retained. Never move or rename the staged file. A server restart invalidates receipts. For interrupted work, inspect the reported directory with `datastore_list`, verify any remaining file, and inspect VM devices and tasks. Leave unproven files in place for manual reconciliation. Never blindly repeat writes.
+
+## Installer navigation before Tools
+
+Inspect the exact VM console with `vm_console_screenshot`. Obtain explicit operator approval for one non-secret menu event. Pass the complete fresh `vm_installer_state` result as `expected`, one of `Up`, `Down`, `Left`, `Right`, `Enter`, `Escape`, `Tab` as `key`, and `authorized=true` to `vm_installer_key`. The powered-on identity includes boot time and configuration version. The plugin submits once and checks the event count and identity. Check the console again for the actual effect, especially on an unknown outcome. Never automatically resend. Do not use at any credential prompt.

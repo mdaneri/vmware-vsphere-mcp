@@ -17,7 +17,7 @@ from pyVim.connect import Disconnect, SmartConnect
 from pyVmomi import vim, vmodl
 
 from local_profile import local_credentials, profile_path
-from trust import trust_material
+from trust import pin_file, trust_material
 
 
 class SessionError(ValueError):
@@ -88,6 +88,15 @@ def datacenter():
     if config := _current.get():
         return config.datacenter
     return os.getenv("GOVC_DATACENTER", "")
+
+
+def transfer_tls():
+    """Use only the trust material captured by this SOAP lease."""
+    config = _current.get()
+    if not config:
+        raise SessionError("An active vCenter lease is required.")
+    pin = ssl.PEM_cert_to_DER_cert(config.pem) if config.ca == str(pin_file(config.url)) else None
+    return config.context(), pin
 
 
 def endpoint():

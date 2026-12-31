@@ -1,6 +1,6 @@
 # VMware vSphere plugin architecture
 
-Version 0.1.10 uses native Python clients for all 52 MCP tools. Only simulator tests require `vcsim`. Existing connection aliases work without `govc`. See [Install](README.md#install).
+The plugin uses native Python vSphere clients. The optional guest Environment provider invokes the operator-selected 1Password CLI. Only simulator tests require `vcsim`. Existing connection aliases work without `govc`. See [Install](README.md#install).
 
 ## Current session management
 
@@ -16,7 +16,7 @@ OVA inspection reads the local descriptor without extracting archive paths. Impo
 
 ## How 0.1.2 worked
 
-Codex starts the [Node.js launcher](plugins/vmware-vsphere/server/launch.cjs), which applies the local profile and starts the [Python MCP server](plugins/vmware-vsphere/server/main.py) through `uv`. The server exposes 52 tools over stdio.
+Codex starts the [Node.js launcher](plugins/vmware-vsphere/server/launch.cjs), which applies the local profile and starts the [Python MCP server](plugins/vmware-vsphere/server/main.py) through `uv`. The server exposes 59 tools over stdio. See [installer controls](INSTALLER.md) for the public Python guard and receipt lifetime.
 
 The [backend](plugins/vmware-vsphere/server/backend.py) starts a new process for each `govc` command with session persistence disabled. Tools that use pyVmomi directly open a vCenter session and disconnect when the operation ends. For example, `vm_create` uses the CLI for a blank VM and pyVmomi when attaching an installer ISO. Guest file transfers already use [direct HTTPS](plugins/vmware-vsphere/server/guest_transfer.py) after Guest Operations issues a transfer URL.
 

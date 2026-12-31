@@ -28,12 +28,12 @@ def check_hints(tools):
         certificate_inspect connection_status datastore_info datastore_list guest_file_list
         guest_process_list guest_status host_networks host_placement inventory job_status
         library_list ova_inspect snapshots vm_boot_order vm_console_screenshot vm_devices
-        vm_guest_ids vm_info
+        vm_guest_ids vm_info standard_network_evidence vm_installer_state installer_iso_verify
     """.split())
     additions = set("""
         adapter_add disk_add distributed_portgroup_create distributed_switch_create
         library_capture library_deploy library_upload ova_export ova_import
-        standard_switch_create vm_clone vm_create
+        standard_switch_create vm_clone vm_create installer_iso_stage
     """.split())
     repeatable = set("""
         disk_expand distributed_portgroup_edit distributed_switch_edit job_cancel
@@ -82,7 +82,7 @@ async def main():
             return json.loads((plugin / filename).read_bytes())["mcpServers"][code["name"]]
 
         expected = await discover(server("mcp.json"), "${PLUGIN_ROOT}", plugin, profile)
-        assert len(expected) == 52
+        assert len(expected) == 59
         actual = await discover(server(".mcp.json"), "${CLAUDE_PLUGIN_ROOT}", plugin, profile)
         assert actual == expected
         bundled = await discover(manifest["server"]["mcp_config"], "${__dirname}", desktop, profile)

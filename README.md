@@ -12,6 +12,8 @@ An independent local MCP plugin for Codex, Claude Code and Claude Desktop. Manag
 
 See the [architecture](ARCHITECTURE.md) for how the plugin connects to vCenter using pyVmomi and REST. The [version history](VERSIONS.md) lists changes by release.
 
+See the [installer and isolation guide](INSTALLER.md) for the supported Python Guest Operations guard, VM-bound 1Password Environment references, verified ISO staging and one-key installer navigation.
+
 ## Install
 
 Install Node.js and uv. uv provisions the Python runtime and locked dependencies on first launch. The plugin runs without `govc`. The supported `GOVC_*` connection variables below are compatibility aliases for the native clients.

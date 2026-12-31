@@ -3,6 +3,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from functools import wraps
 
+from jsonschema import Draft202012Validator
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from sessions import SessionError, Sessions, endpoint
@@ -37,7 +38,18 @@ async def lifespan(server):
         await asyncio.to_thread(sessions.close)
 
 
-mcp = FastMCP("vmware-vsphere", lifespan=lifespan)
+class PluginServer(FastMCP):
+    """Check raw arguments before FastMCP string coercion or value-bearing validation errors."""
+
+    async def call_tool(self, name, arguments):
+        if name.startswith(("vm_installer_", "installer_iso_", "guest_")):
+            schema = next((t.inputSchema for t in await self.list_tools() if t.name == name), None)
+            if not schema or not Draft202012Validator(dict(schema, additionalProperties=False)).is_valid(arguments):
+                raise ValueError("Invalid tool arguments. Use the published schema and no secret values.")
+        return await super().call_tool(name, arguments)
+
+
+mcp = PluginServer("vmware-vsphere", lifespan=lifespan)
 
 
 def session():

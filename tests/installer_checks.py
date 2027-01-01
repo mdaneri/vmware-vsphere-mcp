@@ -353,8 +353,10 @@ class Media(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             provision()
-        with self.assertRaises(SessionError):
+        with patch.object(data[host._moId], "name", "host-2", create=True), self.assertRaises(SessionError):
             provision(host="host-2")
+        with patch.object(data[pool._moId].owner, "host", [host, host]), self.assertRaises(SessionError):
+            provision(host=host._moId)
         for obj, attr, value in [(mount, "accessMode", "readOnly"), (data[host._moId], "network", []),
                                  (guest, "supportedFirmware", ["bios"]), (host.runtime, "inMaintenanceMode", True)]:
             with patch.object(obj, attr, value), self.assertRaises(SessionError):

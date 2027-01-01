@@ -132,6 +132,13 @@ def config_spec(vm_name, cpu, memory_mb, disk_gb, guest_id, disk_store, network,
                             files=vim.vm.FileInfo(vmPathName=f"[{disk_store.name}]"), deviceChange=changes)
 
 
+def placement_selector(value, kind):
+    # A stale inventory ID must never resolve to a different object named like that ID.
+    if re.fullmatch(r"[a-zA-Z]+-[a-zA-Z]*[0-9]+", value):
+        return f"{kind}:{value}"
+    return value
+
+
 def check_placement(host, store, network, guest_id, firmware):
     mounts = [m.mountInfo for m in store.host if m.key == host]
     runtime = host.runtime
@@ -171,6 +178,13 @@ def create_with_iso(vm_name, datastore, pool, folder, network, cpu, memory_mb, d
             or any(char in iso_path for char in "\\\x00\n\r")
             or any(part in {"", ".", ".."} for part in iso_path.split("/"))):
         raise SessionError("Use a datastore-relative .iso file path with forward slashes, such as images/linux.iso.")
+
+    if host is not None and iso_path is None:
+        folder = placement_selector(folder, "Folder")
+        pool = placement_selector(pool, "ResourcePool")
+        datastore = placement_selector(datastore, "Datastore")
+        network = placement_selector(network, "Network")
+        host = placement_selector(host, "HostSystem")
 
     with session() as si:
         target_folder, dc = vm_folder(si, folder)

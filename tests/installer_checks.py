@@ -298,6 +298,120 @@ class Media(unittest.TestCase):
         self.media = iso.Media(self.store, "staged/installer.iso", 3, hashlib.sha256(b"iso").hexdigest())
         self.config = NS(hardware=NS(device=[D.VirtualIDEController(key=200)]), changeVersion="1")
 
+    def test_exact_host_create_to_owned_drive(self):
+        create = main.vm_creation
+        boot = main.boot_order
+        stub = NS(InvokeAccessor=lambda obj, info: getattr(data[obj._moId], info.name))
+        host = vim.HostSystem("host-1", stub)
+        net = vim.Network("network-1", stub)
+        store = vim.Datastore("datastore-1", stub)
+        pool = vim.ResourcePool("resgroup-1", stub)
+        vm = vim.VirtualMachine("vm-1", stub)
+        guest = NS(id="otherGuest64", supportedForCreate=True, supportedFirmware=["efi"])
+        browser = Mock()
+        browser.QueryConfigOption.return_value = NS(guestOSDescriptor=[guest])
+        mount = NS(mounted=True, accessible=True, accessMode="readWrite")
+        runtime = NS(host=host, powerState="poweredOff", connectionState="connected", bootTime=None)
+        data = {
+            host._moId: NS(runtime=NS(connectionState="connected", inMaintenanceMode=False),
+                           network=[net], parent=NS(environmentBrowser=browser)),
+            net._moId: NS(host=[host], name="private", summary=NS(accessible=True)),
+            store._moId: NS(name="store", host=[NS(key=host, mountInfo=mount)], summary=NS(freeSpace=10)),
+            pool._moId: NS(owner=NS(host=[host])),
+            vm._moId: NS(name="fixture", runtime=runtime, resourcePool=pool),
+        }
+        self.si._stub = stub
+        self.si.content.about = ABOUT
+        folder = Mock()
+        dc = NS(datastore=[store], network=[net], hostFolder=Mock())
+        for module in (create, boot, installer):
+            self.enterContext(patch.object(module, "session", side_effect=lambda: nullcontext(self.si)))
+        self.enterContext(patch.object(create, "vm_folder", return_value=(folder, dc)))
+        self.enterContext(patch.object(create, "inventory_objects", return_value=[pool]))
+        self.enterContext(patch.object(create, "power_state", return_value="poweredOff"))
+
+        def complete(task):
+            spec = folder.CreateVM_Task.call_args.kwargs["config"]
+            self.assertEqual(spec.firmware, "efi")
+            self.assertEqual(spec.deviceChange[1].fileOperation, "create")
+            devices = [change.device for change in spec.deviceChange]
+            scsi, disk, nic, sata = devices
+            self.assertIsInstance(sata, D.VirtualAHCIController)
+            scsi.key = disk.controllerKey = 1000
+            disk.key, nic.key, sata.key = 2000, 4000, 15000
+            disk.backing.datastore = store
+            nic.macAddress = "00:11:22:33:44:55"
+            data[vm._moId].config = NS(template=False, uuid="bios", instanceUuid="instance", changeVersion="1",
+                guestId=spec.guestId, firmware=spec.firmware, bootOptions=None,
+                hardware=NS(device=devices, numCPU=spec.numCPUs, memoryMB=spec.memoryMB))
+            return vm
+
+        self.enterContext(patch.object(create, "complete", side_effect=complete))
+        def provision(**kwargs):
+            return asyncio.run(main.vm_create("fixture", store._moId, pool._moId, "folder", net._moId,
+                                              firmware="efi", **kwargs))
+
+        with self.assertRaises(ValueError):
+            provision()
+        with patch.object(data[host._moId], "name", "host-2", create=True), self.assertRaises(SessionError):
+            provision(host="host-2")
+        with patch.object(data[pool._moId].owner, "host", [host, host]), self.assertRaises(SessionError):
+            provision(host=host._moId)
+        for obj, attr, value in [(mount, "accessMode", "readOnly"), (data[host._moId], "network", []),
+                                 (guest, "supportedFirmware", ["bios"]), (host.runtime, "inMaintenanceMode", True)]:
+            with patch.object(obj, attr, value), self.assertRaises(SessionError):
+                provision(host=host._moId)
+        folder.CreateVM_Task.assert_not_called()
+        result = provision(host=host._moId)
+        self.assertEqual(folder.CreateVM_Task.call_args.kwargs["host"], host)
+        self.assertEqual(result["nic"]["network_id"], net._moId)
+        self.assertEqual(result["free_slot"], {"controller_key": 15000, "unit": 0})
+        config = vm.config
+        self.enterContext(patch.object(boot, "vm_state", return_value=(config, "poweredOff")))
+        read = lambda: boot.boot_order(result["vm_id"])
+        self.assertEqual(read()["firmware"], "efi")
+        self.assertNotIn("cdrom", [d["selector"] for d in read()["available_devices"]])
+        with patch.object(config, "firmware", "bios"), self.assertRaises(SessionError):
+            create.staged_result(self.si, vm, config, host, pool, store, net, "efi")
+        with patch.object(config.hardware, "device", config.hardware.device[:-1]), self.assertRaises(SessionError):
+            create.staged_result(self.si, vm, config, host, pool, store, net, "efi")
+        self.enterContext(patch.object(iso, "attachments", {}))
+        self.enterContext(patch.object(iso, "locate", return_value=(self.store, store, "dc")))
+        self.enterContext(patch.object(iso, "upload_source", return_value=nullcontext((io.BytesIO(b"iso"), 3))))
+        self.enterContext(patch.object(iso, "browse", return_value=[]))
+        self.enterContext(patch.object(iso, "transfer", return_value=self.media.sha256))
+        self.enterContext(patch.object(iso, "readback", side_effect=lambda si, s, ds, path, **kw:
+                                      iso.Media(s, path, 3, self.media.sha256)))
+        self.enterContext(patch.object(iso, "wait_task"))
+        receipt = iso.installer_iso_stage("vc", store._moId, str(Path.cwd() / "file.iso"), self.media.sha256)["receipt"]
+
+        def reconfigure(obj, method, args):
+            spec, = args
+            self.assertEqual(spec.changeVersion, config.changeVersion)
+            change, = spec.deviceChange
+            if change.operation == "add":
+                change.device.key = 3000
+                config.hardware.device.append(change.device)
+            else:
+                config.hardware.device.remove(change.device)
+            config.changeVersion = str(int(config.changeVersion) + 1)
+
+        stub.InvokeMethod = reconfigure
+        target = installer.Target(**installer.vm_installer_state(vm._moId))
+        attached = iso.installer_iso_change(receipt, target, True)
+        self.assertEqual(attached["drive_key"], 3000)
+        self.assertTrue(read()["uses_default"])
+        self.assertIn("cdrom", [d["selector"] for d in read()["available_devices"]])
+        with self.assertRaises(SessionError):
+            iso.installer_iso_change(receipt, target, False)
+        current = installer.Target(**attached["target"])
+        drive = config.hardware.device[-1]
+        with patch.object(drive, "key", 3001), self.assertRaises(SessionError):
+            iso.installer_iso_change(receipt, current, False)
+        self.assertIsNone(iso.installer_iso_change(receipt, current, False)["drive_key"])
+        self.assertFalse(iso.attachments)
+        self.assertEqual(len(config.hardware.device), 4)
+
     def test_missing_mount_and_changed_content(self):
         with self.assertRaises(SessionError):
             iso.unused(NS(vm=[], host=[]), self.media)

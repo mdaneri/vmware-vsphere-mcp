@@ -45,9 +45,12 @@ async def vm_info(vm: str):
 @mcp.tool(annotations=CREATE)
 async def vm_create(vm_name: str, datastore: str, pool: str, folder: str, network: str, cpu: Positive = 2,
                     memory_mb: Positive = 2048, disk_gb: Positive = 16, guest_id: str = "otherGuest64",
-                    iso_datastore: str | None = None, iso_path: str | None = None, host: str | None = None):
+                    iso_datastore: str | None = None, iso_path: str | None = None, host: str | None = None,
+                    firmware: Literal["bios", "efi"] | None = None):
     """Create a powered-off VM with a new disk and an attached adapter.
 
+    For staged installation specify host and firmware (efi or bios) on a standard
+    network and omit both ISO arguments. Host alone defaults to BIOS.
     Supply iso_datastore and iso_path together to attach an installer ISO at power-on.
     Use a datastore-relative .iso path with forward slashes. The ISO datastore can
     differ from the disk datastore. For host-local media, supply a compatible host
@@ -55,10 +58,10 @@ async def vm_create(vm_name: str, datastore: str, pool: str, folder: str, networ
     """
     if (iso_datastore is None) != (iso_path is None):
         raise ValueError("Supply both iso_datastore and iso_path to attach an installer ISO.")
-    if host is not None and iso_path is None:
-        raise ValueError("Supply host with iso_datastore and iso_path for ISO placement.")
+    if firmware is not None and (firmware not in ("efi", "bios") or host is None or iso_path is not None):
+        raise ValueError("Explicit firmware requires a host and no direct ISO arguments.")
     return await asyncio.to_thread(vm_creation.create_with_iso, name(vm_name), datastore, pool, folder,
-        network, cpu, memory_mb, disk_gb, safe(guest_id), iso_datastore, iso_path, host)
+        network, cpu, memory_mb, disk_gb, safe(guest_id), iso_datastore, iso_path, host, firmware)
 
 
 @mcp.tool(annotations=SET_STATE)

@@ -8,6 +8,8 @@ from backend import safe, session
 from sessions import SessionError, sdk, verify_write
 from datastores import browse
 from guest_ops import properties
+from installer_media import free_slot
+from isolation import adapter, identity, vm_identity
 from vm_tasks import complete
 
 device = vim.vm.device
@@ -104,7 +106,7 @@ def network_backing(network):
     return device.VirtualEthernetCard.NetworkBackingInfo(network=network, deviceName=network.name)
 
 
-def config_spec(vm_name, cpu, memory_mb, disk_gb, guest_id, disk_store, network, iso_backing):
+def config_spec(vm_name, cpu, memory_mb, disk_gb, guest_id, disk_store, network, iso_backing, firmware=None):
     scsi = device.VirtualLsiLogicController(key=-100, busNumber=0, scsiCtlrUnitNumber=7, sharedBus="noSharing")
     disk = device.VirtualDisk(key=-101, controllerKey=scsi.key, unitNumber=0, capacityInKB=disk_gb * 1024 * 1024,
         backing=device.VirtualDisk.FlatVer2BackingInfo(fileName=f"[{disk_store.name}]", diskMode="persistent",
@@ -117,23 +119,54 @@ def config_spec(vm_name, cpu, memory_mb, disk_gb, guest_id, disk_store, network,
         device.VirtualDeviceSpec(operation="add", device=disk, fileOperation="create"),
         device.VirtualDeviceSpec(operation="add", device=nic),
     ]
-    if iso_backing is not None:
+    if iso_backing is not None or firmware is not None:
         sata = device.VirtualAHCIController(key=-103, busNumber=0)
+        changes.append(device.VirtualDeviceSpec(operation="add", device=sata))
+    if iso_backing is not None:
         cdrom = device.VirtualCdrom(key=-104, controllerKey=sata.key, unitNumber=0,
             backing=device.VirtualCdrom.IsoBackingInfo(fileName=iso_backing),
             connectable=device.VirtualDevice.ConnectInfo(startConnected=True, allowGuestControl=True, connected=False))
-        changes.extend([
-            device.VirtualDeviceSpec(operation="add", device=sata),
-            device.VirtualDeviceSpec(operation="add", device=cdrom),
-        ])
+        changes.append(device.VirtualDeviceSpec(operation="add", device=cdrom))
     return vim.vm.ConfigSpec(name=vm_name, guestId=guest_id, numCPUs=cpu, memoryMB=memory_mb,
-                            firmware=None if iso_backing else "bios",
+                            firmware=firmware or (None if iso_backing else "bios"),
                             files=vim.vm.FileInfo(vmPathName=f"[{disk_store.name}]"), deviceChange=changes)
+
+
+def check_placement(host, store, network, guest_id, firmware):
+    mounts = [m.mountInfo for m in store.host if m.key == host]
+    runtime = host.runtime
+    if (runtime.connectionState != "connected" or runtime.inMaintenanceMode is not False
+            or len(mounts) != 1 or mounts[0].mounted is not True or mounts[0].accessible is not True
+            or mounts[0].accessMode != "readWrite" or type(network) is not vim.Network
+            or network not in host.network or host not in network.host or not network.summary.accessible):
+        raise SessionError("Require a connected host outside maintenance with writable storage and a standard network.")
+    options = host.parent.environmentBrowser.QueryConfigOption(host=host)
+    guests = [g for g in options.guestOSDescriptor if g.id == guest_id] if options else []
+    if len(guests) != 1 or not guests[0].supportedForCreate or firmware not in guests[0].supportedFirmware:
+        raise SessionError("Host does not confirm support for the selected guest and firmware.")
+
+
+def staged_result(si, vm, config, host, pool, store, network, firmware):
+    runtime = vm.runtime
+    hardware = config.hardware
+    disks = [d for d in hardware.device if isinstance(d, device.VirtualDisk)]
+    nics = [d for d in hardware.device if isinstance(d, device.VirtualEthernetCard)]
+    if (runtime.host != host or runtime.powerState != "poweredOff" or vm.resourcePool != pool
+            or config.firmware != firmware or len(disks) != 1 or disks[0].backing.datastore != store
+            or len(nics) != 1 or nics[0].backing.network != network or not nics[0].connectable.startConnected
+            or any(isinstance(d, device.VirtualCdrom) for d in hardware.device)):
+        raise SessionError("Unexpected placement, firmware or installer hardware.")
+    controller, unit = free_slot(config)
+    return dict(**identity(si.content), **vm_identity(vm, config, runtime), vm=vm.name,
+                firmware=config.firmware, pool_id=vm.resourcePool._moId, guest_id=config.guestId,
+                cpu=hardware.numCPU, memory_mb=hardware.memoryMB, nic=adapter(nics[0], {network: network.name}),
+                disk_key=disks[0].key, disk_kb=disks[0].capacityInKB, datastore_id=disks[0].backing.datastore._moId,
+                free_slot=dict(controller_key=controller, unit=unit))
 
 
 @sdk()
 def create_with_iso(vm_name, datastore, pool, folder, network, cpu, memory_mb, disk_gb, guest_id,
-                    iso_datastore, iso_path, host):
+                    iso_datastore, iso_path, host, firmware=None):
     if iso_path is not None and (not iso_path.casefold().endswith(".iso") or iso_path.startswith("[") or re.match(r"^[A-Za-z]:", iso_path)
             or any(char in iso_path for char in "\\\x00\n\r")
             or any(part in {"", ".", ".."} for part in iso_path.split("/"))):
@@ -157,7 +190,12 @@ def create_with_iso(vm_name, datastore, pool, folder, network, cpu, memory_mb, d
             if not any(entry["path"] == iso_path for entry in entries):
                 raise SessionError(f"Installer ISO {backing!r} was not found.")
 
-        spec = config_spec(vm_name, cpu, memory_mb, disk_gb, guest_id, disk_store, target_network, backing)
+        elif host is not None:
+            target_host = select(si, host, target_pool.owner.host, "host in the selected resource pool")
+            firmware = firmware or "bios"
+            check_placement(target_host, disk_store, target_network, guest_id, firmware)
+
+        spec = config_spec(vm_name, cpu, memory_mb, disk_gb, guest_id, disk_store, target_network, backing, firmware)
         task = target_folder.CreateVM_Task(config=spec, pool=target_pool, host=target_host)
         vm = complete(task)
         with verify_write("VM creation", vm._moId):
@@ -169,6 +207,8 @@ def create_with_iso(vm_name, datastore, pool, folder, network, cpu, memory_mb, d
                                    for d in config.hardware.device)
                         or not any(isinstance(d, device.VirtualE1000) for d in config.hardware.device)):
                     raise SessionError("Unexpected VM configuration.")
+                if target_host is not None:
+                    return staged_result(si, vm, config, target_host, target_pool, disk_store, target_network, firmware)
                 return "Completed"
             for cdrom in config.hardware.device if config else ():
                 if (isinstance(cdrom, device.VirtualCdrom) and isinstance(cdrom.backing, device.VirtualCdrom.IsoBackingInfo)

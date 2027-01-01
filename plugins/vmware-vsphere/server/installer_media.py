@@ -204,17 +204,22 @@ def device_change(config, media, ds, attach, owned_key=None):
         require(len(matches) == 1 and matches[0].key == owned_key)
         return D.VirtualDeviceSpec(operation="remove", device=matches[0])
     require(not matches)
+    key, unit = free_slot(config)
+    drive = D.VirtualCdrom(key=-1, controllerKey=key, unitNumber=unit,
+        backing=D.VirtualCdrom.IsoBackingInfo(fileName=media.backing, datastore=ds),
+        connectable=D.VirtualDevice.ConnectInfo(startConnected=True, connected=False,
+                                                allowGuestControl=False))
+    return D.VirtualDeviceSpec(operation="add", device=drive)
+
+
+def free_slot(config):
     devices = config.hardware.device
     occupied = {(d.controllerKey, d.unitNumber) for d in devices}
     for controller in devices:
         if isinstance(controller, (D.VirtualAHCIController, D.VirtualIDEController)):
             for unit in range(2 if isinstance(controller, D.VirtualIDEController) else 30):
                 if (controller.key, unit) not in occupied:
-                    drive = D.VirtualCdrom(key=-1, controllerKey=controller.key, unitNumber=unit,
-                        backing=D.VirtualCdrom.IsoBackingInfo(fileName=media.backing, datastore=ds),
-                        connectable=D.VirtualDevice.ConnectInfo(startConnected=True, connected=False,
-                                                                allowGuestControl=False))
-                    return D.VirtualDeviceSpec(operation="add", device=drive)
+                    return controller.key, unit
     raise SessionError("No free IDE or SATA slot. Existing drives were preserved.")
 
 

@@ -97,7 +97,7 @@ class Inventory(unittest.TestCase):
         runtime = vim.vm.RuntimeInfo(host=self.host, powerState="poweredOn")
         disk = vim.vm.device.VirtualDisk(controllerKey=1000, unitNumber=0,
                                         deviceInfo=vim.Description(label="Hard disk 1", summary="1 GB"))
-        config = vim.vm.ConfigInfo(hardware=vim.vm.VirtualHardware(numCPU=2, device=[disk]))
+        config = vim.vm.ConfigInfo(firmware="efi", hardware=vim.vm.VirtualHardware(numCPU=2, device=[disk]))
         self.retrieve.side_effect = [
             Record(objects=[row(self.vm, name="Test VM", runtime=runtime, config=config)], token=None),
             Record(objects=[row(self.vm, **{"config.hardware.device": [disk]})], token=None),
@@ -107,6 +107,7 @@ class Inventory(unittest.TestCase):
             result = json.loads(inventory.inspect_vm("/DC/vm/Test VM"))["virtualMachines"][0]
             self.assertEqual(result["self"], {"type": "VirtualMachine", "value": "vm-1"})
             self.assertEqual(result["runtime"]["host"], {"type": "HostSystem", "value": "host-3"})
+            self.assertEqual(result["config"]["firmware"], "efi")
             self.assertEqual(result["config"]["hardware"]["numCPU"], 2)
             self.assertEqual(inventory.inspect_vm("/DC/vm/Test VM", devices=True), "disk-1000-0  VirtualDisk  1 GB")
         spec = self.retrieve.call_args.kwargs["specSet"][0]

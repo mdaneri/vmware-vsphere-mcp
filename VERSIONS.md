@@ -1,5 +1,9 @@
 # Version history
 
+## 0.10.0
+
+- Create a [powered-off EFI VM on an exact host](INSTALLER.md#create-an-efi-vm-for-staging) with a free installer slot and no attached media (#55). Read actual firmware with `vm_boot_order` before staging an ISO.
+
 ## 0.9.0
 
 - Add [masked installer fields](INSTALLER.md#masked-installer-fields) for a staged ISO before Tools starts (#48). Each password or confirmation requires a VM-bound Windows SDK alias and local review of the focused empty field. Keep navigation separate and block replay after uncertain delivery.

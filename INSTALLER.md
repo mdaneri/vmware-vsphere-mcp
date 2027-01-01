@@ -71,6 +71,16 @@ Starting with 0.4.0, use this only when the operator approves the same concealed
 
 Stop in-flight operations before editing the file. To withdraw one alias, remove its entry. Remove the flag from the remaining entry to restore the single-source default. Rotating or revoking the shared variable affects both guests.
 
+## Create an EFI VM for staging
+
+Use 0.10.0 or later. Keep one MCP server session and exclusive administrative control throughout. Review `standard_network_evidence` for the approved isolated standard network before creation and again after adding the VM. Host access alone cannot establish isolation.
+
+1. Resolve exact inventory IDs or paths in one datacenter. Use `vm_guest_ids` on the selected host. Call `vm_create` with the approved VM name, folder, pool, disk datastore, network, guest ID, CPU, memory and disk size. Supply `host` and `firmware="efi"`. Omit `iso_datastore` and `iso_path`. The host must belong to the pool's compute resource and confirm guest firmware support, writable storage and network access.
+2. Match the returned VM ID and UUIDs to fresh `vm_installer_state` and `vm_info` reads. Check the host, pool, powered-off state, `config.firmware`, one new disk, one NIC on the intended network, a free IDE or SATA slot and no CD/DVD drive. Confirm `vm_boot_order` shows `efi` and no CD selector. If verification fails, inspect the created VM by ID before considering another create.
+3. Follow [Task-owned ISO](#task-owned-iso) below. After attachment inspect the drive and use `vm_boot_order_change` while powered off if needed. Verify the order before separate power-on. Refresh installer state after every change. Keep the original receipt for masked fields and powered-off detachment. A directly attached ISO cannot establish receipt ownership.
+
+With a host and no ISO, omitted firmware selects BIOS. Without a host or ISO the original BIOS creation path still returns `Completed`. Direct ISO creation leaves firmware selection to vSphere. Explicit firmware requires a host and excludes direct ISO arguments.
+
 ## Task-owned ISO
 
 1. Get the exact vCenter UUID, datastore ID and host mounts. Use `installer_iso_verify(vcenter_uuid, datastore_id, path)` for read-only size and SHA-256 of an existing canonical relative ISO. Verification grants no ownership.

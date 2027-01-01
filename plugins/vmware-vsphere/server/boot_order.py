@@ -111,7 +111,8 @@ def _boot_order(vm_selector, order):
         actual_order = configured_order(config.bootOptions)
         if order is not None and actual_order != order:
             raise SessionError(f"vCenter reported boot order {actual_order!r} after the change, expected {order!r}.")
-        return {"vm_id": vm._GetMoId(), "power_state": power_state, "uses_default": not actual_order,
+        return {"vm_id": vm._GetMoId(), "power_state": power_state, "firmware": config.firmware,
+                "uses_default": not actual_order,
                 "boot_order": actual_order,
                 "available_devices": [{"selector": selector, "label": label}
                                       for selector, (_, label) in devices.items()]}
@@ -119,7 +120,7 @@ def _boot_order(vm_selector, order):
 
 @mcp.tool(annotations=READ_ONLY)
 async def vm_boot_order(vm: str) -> dict:
-    """Read the configured boot order, power state, and available boot devices for one VM.
+    """Read the firmware, configured boot order, power state, and available boot devices for one VM.
 
     Use an absolute inventory path or VirtualMachine ID from inventory. An empty
     boot_order with uses_default=true means the firmware uses its default sequence.

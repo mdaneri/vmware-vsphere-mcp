@@ -110,7 +110,17 @@ On vCenter 9.1.1 build 25712839, the minimum tested role for `GET /screen` was t
 
 Each case used a fresh login with a disposable SSO user. Effective privileges on the powered-on, diskless VM included only the listed additions and the built-in `System.Anonymous`, `System.Read` and `System.View` privileges. The VM had no network adapter. Removing console access restored the denial. The test retained no images and verified removal of the VM, permission assignment, roles and user. A separate powered-off check returned the expected power-state error.
 
+### Nested virtualization
+
+Pass `nested_virtualization` to `vm_create` or `vm_reconfigure` as a JSON boolean. Use `true` to expose hardware virtualization to the guest or `false` to disable it. Omit the setting to use vSphere defaults on creation or preserve the current setting during reconfiguration.
+
+For an existing powered-off VM, call `vm_reconfigure` with `{"vm":"VirtualMachine:vm-123","nested_virtualization":false}`. The tool never changes power automatically. vCenter checks compatibility and requires `VirtualMachine.Config.Settings` for this [configuration change](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.vm.ConfigSpec.html). Check `vm_info` for `config.nestedHVEnabled`. A missing value is unknown. If verification fails, inspect the returned VM ID before retrying.
+
+### Boot order
+
 Call `vm_boot_order` with an exact VM inventory path or VirtualMachine ID from `inventory` to read its boot order and available device selectors. An empty `boot_order` with `uses_default: true` means the VM uses its firmware defaults. On a powered-off VM, call `vm_boot_order_change` with `action="set"` and an ordered list such as `["cdrom", "disk:2000"]`, using the disk selector returned for that VM. `cdrom` requires a virtual CD/DVD drive. For an installer ISO, attach the media and configure the drive to connect at power on. Use `action="reset"` and omit `order` to restore the default. Both changes return the configured order. Use `vm_power` for the separate power operation. Changes require `VirtualMachine.Config.Settings`. [vSphere VM configuration API](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.vm.ConfigSpec.html)
+
+### Datastores and installer media
 
 Call `inventory` with `kind="datastore"` to get exact inventory paths or IDs for `datastore_list`. This example searches two datastores under `Install Media` for ISO files. Omit `folder` to start at the root and `extension` to include both files and directories. Recursion is off by default.
 

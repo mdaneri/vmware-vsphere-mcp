@@ -1,5 +1,9 @@
 # Version history
 
+## 0.11.0
+
+- Enable or disable [nested virtualization](README.md#nested-virtualization) during VM creation or powered-off reconfiguration. Verify the requested setting after each write.
+
 ## 0.10.0
 
 - Create a [powered-off EFI VM on an exact host](INSTALLER.md#create-an-efi-vm-for-staging) with a free installer slot and no attached media (#55). Read actual firmware with `vm_boot_order` before staging an ISO.

@@ -1,4 +1,5 @@
 """PropertyCollector contract fixtures. No vCenter or CLI needed."""
+import asyncio
 import json
 import os
 import sys
@@ -7,12 +8,14 @@ from pathlib import Path
 from types import SimpleNamespace as Record
 from unittest.mock import Mock, patch
 
+from mcp.server.fastmcp.exceptions import ToolError
 from pyVmomi import vim
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins/vmware-vsphere/server"))
 import backend
 import inventory
 import sessions
+import main
 
 
 def row(obj, **fields):
@@ -92,12 +95,88 @@ class Inventory(unittest.TestCase):
             lease.return_value.__enter__.return_value.content = self.content
             self.assertEqual(inventory.listing("vm", "/"), "Completed")
 
+    def test_nested_boolean_inputs(self):
+        for tool, args in (("vm_reconfigure", {"vm": "vm-1"}),
+                           ("vm_create", dict(vm_name="test", datastore="ds", pool="pool", folder="f", network="n"))):
+            with patch.object(main.lifecycle, "invoke") as invoke, patch.object(main.vm_creation, "create_with_iso") as create:
+                for invalid in ("false", 0, 1):
+                    with self.assertRaises(ToolError):
+                        asyncio.run(main.mcp.call_tool(tool, dict(args, nested_virtualization=invalid)))
+                invoke.assert_not_called()
+                create.assert_not_called()
+
+    def test_nested_reconfigure(self):
+        lifecycle = main.lifecycle
+        config = vim.vm.ConfigInfo(changeVersion="42", template=False, hardware=vim.vm.VirtualHardware(numCPU=4))
+        vm = Mock(config=config, _moId="vm-1")
+        self.enterContext(patch.object(lifecycle, "session"))
+        self.enterContext(patch.object(lifecycle, "resolve", return_value=vm))
+        self.enterContext(patch.object(lifecycle, "complete"))
+        power = self.enterContext(patch.object(lifecycle, "power_state", return_value="poweredOn"))
+
+        def change(**kwargs):
+            return asyncio.run(main.vm_reconfigure("vm-1", **kwargs))
+
+        for state in ("poweredOn", "suspended"):
+            power.return_value = state
+            with self.assertRaises(sessions.SessionError):
+                change(nested_virtualization=True, cpu=4)
+        power.return_value = "poweredOff"
+        config.template = True
+        with self.assertRaises(sessions.SessionError):
+            change(nested_virtualization=False)
+        config.template = False
+        with self.assertRaises(ValueError):
+            change()
+        vm.ReconfigVM_Task.assert_not_called()
+        for value in (True, False):
+            config.nestedHVEnabled = value
+            self.assertEqual(change(nested_virtualization=value), "Completed")
+            spec = vm.ReconfigVM_Task.call_args.kwargs["spec"]
+            self.assertIs(spec.nestedHVEnabled, value)
+            self.assertEqual(spec.changeVersion, "42")
+        config.nestedHVEnabled = None
+        with self.assertRaises(sessions.VerificationError):
+            change(nested_virtualization=False)
+        power.return_value = "poweredOn"
+        change(cpu=4)
+        self.assertIsNone(vm.ReconfigVM_Task.call_args.kwargs["spec"].nestedHVEnabled)
+
+    def test_nested_create(self):
+        create = main.vm_creation
+        folder = Mock()
+        network = vim.Network("network-1", Record(InvokeAccessor=lambda *_: "private"))
+        store = Mock()
+        store.name = "store"
+        self.enterContext(patch.object(create, "session"))
+        self.enterContext(patch.object(create, "vm_folder", return_value=(folder, Mock())))
+        self.enterContext(patch.object(create, "inventory_objects", return_value=[]))
+        self.enterContext(patch.object(create, "select", side_effect=lambda si, key, *_:
+                                      {"pool": Mock(), "store": store, "private": network}[key]))
+        self.enterContext(patch.object(create, "power_state", return_value="poweredOff"))
+        hardware = vim.vm.VirtualHardware(numCPU=2, memoryMB=2048, device=[
+            vim.vm.device.VirtualDisk(capacityInKB=16 * 1024**2), vim.vm.device.VirtualE1000()])
+        config = vim.vm.ConfigInfo(guestId="otherGuest64", hardware=hardware)
+        self.enterContext(patch.object(create, "complete", return_value=Record(
+            config=config, name="test", _moId="vm-1")))
+
+        def create_vm(**kwargs):
+            return asyncio.run(main.vm_create("test", "store", "pool", "folder", "private", **kwargs))
+
+        for value in (True, False, None):
+            config.nestedHVEnabled = value
+            self.assertEqual(create_vm(**({} if value is None else {"nested_virtualization": value})), "Completed")
+            self.assertIs(folder.CreateVM_Task.call_args.kwargs["config"].nestedHVEnabled, value)
+        config.nestedHVEnabled = False
+        with self.assertRaises(sessions.VerificationError):
+            create_vm(nested_virtualization=True)
+
     def test_vm_json_and_device_projection(self):
         self.content.searchIndex.FindByInventoryPath.return_value = self.vm
         runtime = vim.vm.RuntimeInfo(host=self.host, powerState="poweredOn")
         disk = vim.vm.device.VirtualDisk(controllerKey=1000, unitNumber=0,
                                         deviceInfo=vim.Description(label="Hard disk 1", summary="1 GB"))
-        config = vim.vm.ConfigInfo(firmware="efi", hardware=vim.vm.VirtualHardware(numCPU=2, device=[disk]))
+        config = vim.vm.ConfigInfo(firmware="efi", nestedHVEnabled=False, hardware=vim.vm.VirtualHardware(numCPU=2, device=[disk]))
         self.retrieve.side_effect = [
             Record(objects=[row(self.vm, name="Test VM", runtime=runtime, config=config)], token=None),
             Record(objects=[row(self.vm, **{"config.hardware.device": [disk]})], token=None),
@@ -107,6 +186,7 @@ class Inventory(unittest.TestCase):
             result = json.loads(inventory.inspect_vm("/DC/vm/Test VM"))["virtualMachines"][0]
             self.assertEqual(result["self"], {"type": "VirtualMachine", "value": "vm-1"})
             self.assertEqual(result["runtime"]["host"], {"type": "HostSystem", "value": "host-3"})
+            self.assertIs(result["config"]["nestedHVEnabled"], False)
             self.assertEqual(result["config"]["firmware"], "efi")
             self.assertEqual(result["config"]["hardware"]["numCPU"], 2)
             self.assertEqual(inventory.inspect_vm("/DC/vm/Test VM", devices=True), "disk-1000-0  VirtualDisk  1 GB")

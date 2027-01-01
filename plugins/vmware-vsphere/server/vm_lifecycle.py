@@ -26,11 +26,17 @@ def check(condition):
         raise SessionError("Requested state was not observed.")
 
 
-def reconfigure(si, vm, new_name, cpu, memory_mb):
-    spec = vim.vm.ConfigSpec(name=new_name, numCPUs=cpu, memoryMB=memory_mb, changeVersion=vm.config.changeVersion)
+def reconfigure(si, vm, new_name, cpu, memory_mb, nested_virtualization=None):
+    config = vm.config
+    if nested_virtualization is not None and (config.template or power_state(si, vm) != "poweredOff"):
+        raise SessionError("Nested virtualization changes require a powered-off VM, excluding templates.")
+    spec = vim.vm.ConfigSpec(name=new_name, numCPUs=cpu, memoryMB=memory_mb,
+                             nestedHVEnabled=nested_virtualization, changeVersion=config.changeVersion)
     complete(vm.ReconfigVM_Task(spec=spec))
     with verify_write("VM reconfiguration", vm._moId):
-        hardware = vm.config.hardware
+        config = vm.config
+        hardware = config.hardware
+        check(nested_virtualization is None or config.nestedHVEnabled is nested_virtualization)
         check((not new_name or vm.name == new_name) and (not cpu or hardware.numCPU == cpu)
               and (not memory_mb or hardware.memoryMB == memory_mb))
 

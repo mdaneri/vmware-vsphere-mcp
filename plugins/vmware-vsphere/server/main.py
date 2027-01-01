@@ -1,7 +1,7 @@
 import asyncio
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, StrictBool
 
 from backend import CREATE, MUTATE, READ_ONLY, SET_STATE, mcp, name, safe
 import boot_order
@@ -46,9 +46,10 @@ async def vm_info(vm: str):
 async def vm_create(vm_name: str, datastore: str, pool: str, folder: str, network: str, cpu: Positive = 2,
                     memory_mb: Positive = 2048, disk_gb: Positive = 16, guest_id: str = "otherGuest64",
                     iso_datastore: str | None = None, iso_path: str | None = None, host: str | None = None,
-                    firmware: Literal["bios", "efi"] | None = None):
+                    firmware: Literal["bios", "efi"] | None = None, nested_virtualization: StrictBool | None = None):
     """Create a powered-off VM with a new disk and an attached adapter.
 
+    Set nested_virtualization to true or false to expose or hide hardware virtualization from the guest.
     For staged installation specify host and firmware (efi or bios) on a standard
     network and omit both ISO arguments. Host alone defaults to BIOS.
     Supply iso_datastore and iso_path together to attach an installer ISO at power-on.
@@ -61,17 +62,21 @@ async def vm_create(vm_name: str, datastore: str, pool: str, folder: str, networ
     if firmware is not None and (firmware not in ("efi", "bios") or host is None or iso_path is not None):
         raise ValueError("Explicit firmware requires a host and no direct ISO arguments.")
     return await asyncio.to_thread(vm_creation.create_with_iso, name(vm_name), datastore, pool, folder,
-        network, cpu, memory_mb, disk_gb, safe(guest_id), iso_datastore, iso_path, host, firmware)
+        network, cpu, memory_mb, disk_gb, safe(guest_id), iso_datastore, iso_path, host, firmware, nested_virtualization)
 
 
 @mcp.tool(annotations=SET_STATE)
-async def vm_reconfigure(vm: str, new_name: str | None = None, cpu: Positive | None = None, memory_mb: Positive | None = None):
-    """Rename a VM or change CPU and memory. Provide at least one change."""
+async def vm_reconfigure(vm: str, new_name: str | None = None, cpu: Positive | None = None,
+                         memory_mb: Positive | None = None, nested_virtualization: StrictBool | None = None):
+    """Rename a VM or change CPU, memory or nested virtualization. Provide at least one change.
+
+    Set nested_virtualization to true or false only on a powered-off VM. Omit to preserve its setting.
+    """
     if new_name:
         name(new_name)
-    elif cpu is None and memory_mb is None:
-        raise ValueError("Specify a new name, CPU count, or memory size.")
-    return await lifecycle.invoke(vm, lifecycle.reconfigure, new_name or None, cpu, memory_mb)
+    elif cpu is None and memory_mb is None and nested_virtualization is None:
+        raise ValueError("Specify a new name, CPU count, memory size, or nested virtualization setting.")
+    return await lifecycle.invoke(vm, lifecycle.reconfigure, new_name or None, cpu, memory_mb, nested_virtualization)
 
 
 @mcp.tool(annotations=MUTATE)

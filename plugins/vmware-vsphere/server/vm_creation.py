@@ -173,7 +173,7 @@ def staged_result(si, vm, config, host, pool, store, network, firmware):
 
 @sdk()
 def create_with_iso(vm_name, datastore, pool, folder, network, cpu, memory_mb, disk_gb, guest_id,
-                    iso_datastore, iso_path, host, firmware=None):
+                    iso_datastore, iso_path, host, firmware=None, nested_virtualization=None):
     if iso_path is not None and (not iso_path.casefold().endswith(".iso") or iso_path.startswith("[") or re.match(r"^[A-Za-z]:", iso_path)
             or any(char in iso_path for char in "\\\x00\n\r")
             or any(part in {"", ".", ".."} for part in iso_path.split("/"))):
@@ -210,10 +210,13 @@ def create_with_iso(vm_name, datastore, pool, folder, network, cpu, memory_mb, d
             check_placement(target_host, disk_store, target_network, guest_id, firmware)
 
         spec = config_spec(vm_name, cpu, memory_mb, disk_gb, guest_id, disk_store, target_network, backing, firmware)
+        spec.nestedHVEnabled = nested_virtualization
         task = target_folder.CreateVM_Task(config=spec, pool=target_pool, host=target_host)
         vm = complete(task)
         with verify_write("VM creation", vm._moId):
             config = vm.config
+            if nested_virtualization is not None and config.nestedHVEnabled is not nested_virtualization:
+                raise SessionError("Requested nested virtualization setting was not observed.")
             if not backing:
                 if (power_state(si, vm) != "poweredOff" or vm.name != vm_name or config.guestId != guest_id
                         or config.hardware.numCPU != cpu or config.hardware.memoryMB != memory_mb

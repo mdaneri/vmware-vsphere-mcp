@@ -11,6 +11,8 @@ Before creating a VM for a particular OS, use vm_guest_ids with the intended hos
 
 Use vm_console_screenshot with the exact absolute VM path from inventory to inspect the visible console of a powered-on VM. The returned PNG can show the installer, boot menu or firmware state.
 
+Set nested_virtualization to true or false on vm_create or a powered-off vm_reconfigure only when requested. Omit it to keep defaults or existing settings. Verify config.nestedHVEnabled with vm_info.
+
 For boot order, call vm_boot_order with the exact VM inventory path or ID and use its device selectors. On a powered-off VM, call vm_boot_order_change with an explicit order to set it or use reset to restore the firmware default. For ISO boot, confirm the CD/DVD drive has the intended ISO attached and will connect at power on. Use vm_power for separate power operations.
 
 Use datastore_list with exact inventory paths or Datastore IDs from inventory to browse selected datastores. Omit folder to browse the root. For ISO searches, set recursive to true and extension to .iso. Check each datastore's status before reporting zero matches.
